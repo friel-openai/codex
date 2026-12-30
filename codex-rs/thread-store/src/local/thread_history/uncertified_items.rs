@@ -51,7 +51,9 @@ use crate::ListItemsPosition;
 use crate::StoredThreadItem;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
+use crate::local::thread_history_materialization::aligned_zero_padding;
 
+mod padding;
 mod persistent_scan;
 #[cfg(test)]
 pub(super) use persistent_scan::SwapEncoderPause;
@@ -734,6 +736,8 @@ pub(super) struct RootSnapshot {
     identity: FileIdentity,
     digest: [u8; 32],
     file: Arc<std::fs::File>,
+    /// The committed checkpoint corroborating a padded suffix, if any.
+    padding_checkpoint: Option<HistoryPosition>,
 }
 
 /// Conditions for reading one captured prefix from the selected root file.
@@ -742,6 +746,44 @@ struct RootReadGuard {
     identity: FileIdentity,
     require_exact_identity: bool,
     expected_digest: Option<[u8; 32]>,
+    padding_checkpoint: PaddingCheckpoint,
+}
+
+/// An incomplete projection can contain the only surviving copy of an event.
+/// Its byte coverage can veto recovery, but cannot authorize it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaddingCheckpoint {
+    Absent,
+    Unavailable,
+    Incomplete(u64),
+    Complete(HistoryPosition),
+}
+
+/// Read the physical rollout's existing row; never materialize one to justify a gap.
+async fn padding_checkpoint(
+    store: &LocalThreadStore,
+    rollout_id: ThreadId,
+    first_ordinal: u64,
+) -> PaddingCheckpoint {
+    match super::projection_state(store, rollout_id).await {
+        Err(_) => PaddingCheckpoint::Unavailable,
+        Ok(None) => PaddingCheckpoint::Absent,
+        // A predecessor's byte offset is not in the new file.
+        Ok(Some(state)) if state.next_ordinal < first_ordinal => PaddingCheckpoint::Absent,
+        Ok(Some(state))
+            if state.next_byte_offset == super::INCOMPLETE_LEGACY_PROJECTION_BYTE_OFFSET as u64 =>
+        {
+            PaddingCheckpoint::Unavailable
+        }
+        Ok(Some(state)) if !state.lineage_complete => {
+            PaddingCheckpoint::Incomplete(state.next_byte_offset)
+        }
+        Ok(Some(state)) => PaddingCheckpoint::Complete(HistoryPosition {
+            thread_id: rollout_id,
+            end_byte_offset: state.next_byte_offset,
+            end_ordinal_exclusive: state.next_ordinal,
+        }),
+    }
 }
 
 /// The selected file and preceding physical segment for a reference-backed scan.
@@ -1590,6 +1632,12 @@ pub(super) async fn sources_still_current(
     let Some(current) = discover_cached(store, id, scan).await? else {
         return Ok(false);
     };
+    if let Some(expected) = root_snapshot.and_then(|root| root.padding_checkpoint)
+        && padding_checkpoint(store, expected.thread_id, 0).await
+            != PaddingCheckpoint::Complete(expected)
+    {
+        return Ok(false);
+    }
     if current.lineage.segments() == graph.lineage.segments()
         && current.identities == graph.identities
     {
@@ -1720,7 +1768,7 @@ pub(super) async fn indexed_sources_with_root(
                 pause.release.notified().await;
             }
         }
-        let conflict = match scan_root_index(&graph, None).await {
+        let conflict = match scan_root_index(&graph, Some(store)).await {
             Ok(Some(root)) => return Ok(Some((graph, scan, root))),
             Ok(None) => None,
             Err(error @ ThreadStoreError::Conflict { .. }) => Some(error),
@@ -1743,10 +1791,37 @@ pub(super) async fn indexed_sources_with_root(
     })
 }
 
-/// Reads the mutable root once for turn metadata, item anchors, and requested snapshots.
+/// Verify a suspect writer input before projection repair can replace evidence.
+/// Do not publish an index or a projection from this preflight.
+pub(in crate::local) async fn verify_active_rollout_padding(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    path: &Path,
+) -> ThreadStoreResult<()> {
+    let conflict = || ThreadStoreError::Conflict {
+        message: "cannot verify active rollout NULs; preserve both the rollout and projection"
+            .into(),
+    };
+    let graph = discover(store, thread_id).await?.ok_or_else(conflict)?;
+    let root = graph.lineage.segments().last().ok_or_else(conflict)?;
+    if root.rollout_path() != path || graph.reference_backed || root.uses_fork_boundary {
+        return Err(conflict());
+    }
+    let selected = scan_root_index(&graph, Some(store))
+        .await?
+        .ok_or_else(conflict)?;
+    if selected.root_snapshot.is_none()
+        || !source_identities_unchanged(graph.lineage.segments(), &graph.identities).await
+    {
+        return Err(conflict());
+    }
+    Ok(())
+}
+
+/// Reads the mutable root for turn metadata and item anchors.
 pub(super) async fn scan_root_index(
     graph: &DiscoveredLineage,
-    turns: Option<HashSet<String>>,
+    store: Option<&LocalThreadStore>,
 ) -> ThreadStoreResult<Option<SourceScan>> {
     let root = graph
         .lineage
@@ -1758,20 +1833,33 @@ pub(super) async fn scan_root_index(
     let stop = cancelled.0.clone();
     let require_canonical = graph.subagent;
     let identity = graph.identities.last().expect("root has an identity");
-    let guard = (root.rollout_path().extension().and_then(|s| s.to_str()) != Some("zst")
+    let mut guard = (root.rollout_path().extension().and_then(|s| s.to_str()) != Some("zst")
         && root.end_ordinal().is_none()
         && root.physical_size == Some(identity.size()))
     .then(|| RootReadGuard {
         identity: identity.clone(),
         require_exact_identity: true,
         expected_digest: None,
+        padding_checkpoint: PaddingCheckpoint::Absent,
     });
+    if let (Some(guard), Some(store)) = (&mut guard, store)
+        && !graph.attached
+        && !graph.subagent
+        && !graph.reference_backed
+        && !root.uses_fork_boundary
+        && root.history_page_start.is_none()
+    {
+        guard.padding_checkpoint =
+            padding_checkpoint(store, root.rollout_id(), root.physical_start_ordinal).await;
+    }
+    let root_start = root.physical_start_ordinal;
+    let rollout_id = root.rollout_id();
     match tokio::task::spawn_blocking(move || {
         scan_source(
             &root,
             Some(""),
             true,
-            turns.as_ref(),
+            None,
             true,
             &stop,
             guard.as_ref(),
@@ -1782,7 +1870,15 @@ pub(super) async fn scan_root_index(
     .await
     .map_err(thread_history_error)?
     {
-        Ok(value) => Ok(value),
+        Ok(Some(mut result)) => {
+            if let Some((suffix, count, last)) = result.projected_padding.take() {
+                let store = store.expect("only a store-backed root has a committed checkpoint");
+                suffix.verify(store, root_start).await?;
+                warn_verified_padding(rollout_id, count, last);
+            }
+            Ok(Some(result))
+        }
+        Ok(None) => Ok(None),
         Err(error) if error.kind() == io::ErrorKind::OutOfMemory => {
             Err(ThreadStoreError::Internal {
                 message: error.to_string(),
@@ -1818,6 +1914,9 @@ pub(super) async fn scan_selected_items(
         identity: snapshot.identity.clone(),
         require_exact_identity: false,
         expected_digest: Some(snapshot.digest),
+        padding_checkpoint: snapshot
+            .padding_checkpoint
+            .map_or(PaddingCheckpoint::Absent, PaddingCheckpoint::Complete),
     });
     let mut jobs = futures::stream::iter(indexes)
         .map(|index| {
@@ -2815,6 +2914,7 @@ pub(super) struct SourceScan {
     pub(super) anchors: Vec<SourceItemAnchor>,
     anchor_bytes: usize,
     pub(super) root_snapshot: Option<RootSnapshot>,
+    projected_padding: Option<(padding::ProjectedPadding, usize, (u64, u64))>,
 }
 
 pub(super) const SUMMARY_SOURCE_SIZE_LIMIT_ERROR: &str =
@@ -2882,13 +2982,6 @@ fn warn_verified_padding(rollout_id: ThreadId, count: usize, last: (u64, u64)) {
     );
 }
 
-fn aligned_zero_padding(body: &[u8], newline: u64) -> bool {
-    !body.is_empty()
-        && body.len() < 4096
-        && newline.is_multiple_of(4096)
-        && body.iter().all(|b| *b == 0)
-}
-
 fn unterminated_zeros(end: u64) -> String {
     format!(
         "unterminated zero bytes through exclusive offset {end}; no complete next ordinal to verify. Preserve the rollout and check for an interrupted write"
@@ -2901,12 +2994,13 @@ impl LocalThreadStore {
     /// selected prefix is visible, and the reference reader enforces that cutoff.
     pub async fn load_history_window_lines(
         path: &Path,
+        store: Option<&LocalThreadStore>,
     ) -> io::Result<Vec<codex_rollout::RolloutLine>> {
         let before = HistoryWindowRoot::capture(path).await;
-        match load_selected_window(path, before).await {
+        match load_selected_window(path, before, store).await {
             // Compression can replace the plain name between selection and open.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                load_selected_window(path, HistoryWindowRoot::capture(path).await).await
+                load_selected_window(path, HistoryWindowRoot::capture(path).await, store).await
             }
             result => result,
         }
@@ -2916,6 +3010,7 @@ impl LocalThreadStore {
 async fn load_selected_window(
     path: &Path,
     before: Option<HistoryWindowRoot>,
+    store: Option<&LocalThreadStore>,
 ) -> io::Result<Vec<codex_rollout::RolloutLine>> {
     let (lines, _, rejected) = match &before {
         Some(root) => codex_rollout::RolloutRecorder::load_rollout_lines_exact(&root.path).await?,
@@ -2945,6 +3040,7 @@ async fn load_selected_window(
     });
     let cancel = ScanCancellation::default();
     let stop = cancel.0.clone();
+    let check_projection = store.is_some();
     let padding = tokio::task::spawn_blocking(move || {
         let file = std::fs::File::open(&physical.path)?;
         if HistoryWindowRoot::from_metadata(physical.path.clone(), &file.metadata()?).as_ref()
@@ -2965,10 +3061,26 @@ async fn load_selected_window(
             inner: source,
             stop: stop.clone(),
         });
-        verify_root_zeros(reader, rollout_id, contiguous, rejected, &stop)
+        verify_root_zeros(
+            reader,
+            rollout_id,
+            contiguous,
+            rejected,
+            check_projection,
+            &stop,
+        )
     })
     .await
     .map_err(io::Error::other)??;
+    if padding.is_some()
+        && let Some(store) = store
+    {
+        // ASC and compatibility cursors must not bypass the writer's check
+        // for conflicting committed events, even for page-aligned zeros.
+        verify_active_rollout_padding(store, meta.meta.id, &before.path)
+            .await
+            .map_err(io::Error::other)?;
+    }
     if HistoryWindowRoot::capture(path).await.as_ref() != Some(&before) {
         return Err(changed());
     }
@@ -3014,11 +3126,16 @@ impl HistoryWindowRoot {
     }
 }
 
+fn short_zero_padding(body: &[u8]) -> bool {
+    !body.is_empty() && body.len() < 4096 && body.iter().all(|byte| *byte == 0)
+}
+
 fn verify_root_zeros(
     mut reader: impl BufRead,
     rollout_id: ThreadId,
     contiguous: bool,
     rejected: usize,
+    check_projection: bool,
     stop: &AtomicBool,
 ) -> io::Result<Option<(u64, u64)>> {
     let conflict = |offset: u64, reason: &str| {
@@ -3069,7 +3186,10 @@ fn verify_root_zeros(
                 }
                 return Err(conflict(offset, "invalid zero bytes in a partial record"));
             };
-            if oversized || !aligned_zero_padding(body, next - 1) {
+            if oversized
+                || !(aligned_zero_padding(body, next - 1)
+                    || check_projection && short_zero_padding(body))
+            {
                 return Err(conflict(offset, "not a blank line or aligned zero padding"));
             }
             let Some(expected) =
@@ -3188,6 +3308,15 @@ fn scan_source(
     // are checked even when frozen snapshots otherwise allow ordinal gaps.
     let mut padding = None;
     let mut padding_count = 0;
+    let mut projected_gap = None;
+    let mut suffix = None;
+    let mut checkpoint_verified = false;
+    let mut saw_retry = false;
+    let state = root_guard.map_or(PaddingCheckpoint::Absent, |guard| guard.padding_checkpoint);
+    let checkpoint = match state {
+        PaddingCheckpoint::Complete(c) => Some(c),
+        _ => None,
+    };
     let padding_cutoff = root_guard.map(|guard| guard.identity.size()).or_else(|| {
         boundary
             .filter(|_| segment.byte_boundary_recorded)
@@ -3339,11 +3468,36 @@ fn scan_source(
                     // An interrupted append can leave zeros up to the next 4 KiB
                     // boundary, then the writer's separating LF. Never strip bytes
                     // from a partial JSON object or infer a missing ordinal.
-                    if contains_zero && !aligned_zero_padding(body, next - 1) {
+                    if contains_zero
+                        && (state == PaddingCheckpoint::Unavailable
+                            || matches!(state, PaddingCheckpoint::Incomplete(end) if end > offset))
+                    {
                         return Err(padding_conflict(
                             offset,
-                            "not a blank line or aligned zero padding",
+                            "incomplete or unreadable root checkpoint; preserve both the rollout and projection",
                         ));
+                    }
+                    if contains_zero
+                        && checkpoint.is_some_and(|c| Some(c.end_byte_offset) > padding_cutoff)
+                    {
+                        return Err(padding_conflict(
+                            offset,
+                            "committed root checkpoint extends beyond the selected rollout; preserve both the rollout and projection",
+                        ));
+                    }
+                    if contains_zero && !aligned_zero_padding(body, next - 1) {
+                        if !short_zero_padding(body) {
+                            return Err(padding_conflict(
+                                offset,
+                                "not a blank line or aligned zero padding",
+                            ));
+                        }
+                        if checkpoint.is_none_or(|c| c.end_byte_offset <= next) {
+                            return Err(padding_conflict(
+                                offset,
+                                "not a blank line or aligned zero padding; no complete committed root checkpoint covers the next record",
+                            ));
+                        }
                     }
                     if let Some((end_ordinal, end_offset)) = boundary
                         && segment.byte_boundary_recorded
@@ -3377,8 +3531,20 @@ fn scan_source(
                     {
                         return Err(padding_conflict(
                             offset,
-                            "padding requires a complete numbered predecessor and a verified prefix extending beyond it",
+                            "padding requires a complete numbered predecessor and a verified prefix extending beyond it; preserve the rollout and history database including its WAL",
                         ));
+                    }
+                    if contains_zero
+                        && let Some(c) = checkpoint.filter(|c| c.end_byte_offset > offset)
+                    {
+                        projected_gap = Some(offset);
+                        if collect_anchors && suffix.is_none() {
+                            suffix = Some(padding::ProjectedPadding::new(
+                                offset,
+                                previous.expect("numbered padding predecessor") + 1,
+                                c,
+                            ));
+                        }
                     }
                     padding = Some((offset, next));
                     padding_count += 1;
@@ -3409,6 +3575,7 @@ fn scan_source(
                     return Ok(None);
                 }
                 pending_malformed_retry = true;
+                saw_retry = true;
                 offset = next;
                 continue;
             };
@@ -3466,6 +3633,22 @@ fn scan_source(
         }
         pending_malformed_retry = false;
         previous = Some(ordinal);
+        if let Some(suffix) = &mut suffix
+            && next <= suffix.checkpoint.end_byte_offset
+            && suffix.record(&bytes, ordinal, offset, next).is_none()
+        {
+            return Err(padding_conflict(
+                suffix.start,
+                "cannot reconcile the committed suffix with surviving records",
+            ));
+        }
+        if projected_gap.is_some()
+            && checkpoint.is_some_and(|c| {
+                c.end_byte_offset == next && Some(c.end_ordinal_exclusive) == ordinal.checked_add(1)
+            })
+        {
+            checkpoint_verified = padding_neighbor_ordinal(&bytes, stop)? == Some(ordinal);
+        }
         if ordinal < segment.start_ordinal() && segment.history_page_start.is_some() {
             offset = next;
             continue;
@@ -3672,6 +3855,14 @@ fn scan_source(
             "recorded ordinal cutoff does not match the padded prefix",
         ));
     }
+    if let Some(start) = projected_gap
+        && (!checkpoint_verified || saw_retry)
+    {
+        return Err(padding_conflict(
+            start,
+            "projected zero padding requires consecutive records and an exact committed byte and ordinal checkpoint",
+        ));
+    }
     if pending_malformed_retry
         || (recovered_predecessor
             && previous.and_then(|value| value.checked_add(1)) != segment.end_ordinal())
@@ -3704,12 +3895,17 @@ fn scan_source(
             identity: guard.identity.clone(),
             digest,
             file: Arc::new(file),
+            padding_checkpoint: projected_gap.and(checkpoint),
         });
     }
     result.items = items.into_values().collect();
     result.items.sort_by_key(|item| item.0);
     if let Some(last) = padding {
-        warn_verified_padding(segment.rollout_id(), padding_count, last);
+        if let Some(suffix) = suffix {
+            result.projected_padding = Some((suffix, padding_count, last));
+        } else {
+            warn_verified_padding(segment.rollout_id(), padding_count, last);
+        }
     }
     Ok(Some(result))
 }
@@ -3760,14 +3956,14 @@ mod tests {
         // A plain sibling appearing after selection must not supply clean decoded
         // lines while the physical verification is bound to the compressed file.
         std::fs::write(&plain, &clean).unwrap();
-        let Err(error) = super::load_selected_window(&plain, Some(captured)).await else {
+        let Err(error) = super::load_selected_window(&plain, Some(captured), None).await else {
             panic!("the plain sibling must not hide a damaged selected archive");
         };
         assert!(
             error.to_string().contains("unterminated zero bytes"),
             "{error}"
         );
-        let lines = super::LocalThreadStore::load_history_window_lines(&plain)
+        let lines = super::LocalThreadStore::load_history_window_lines(&plain, None)
             .await
             .unwrap();
         assert_eq!(lines.len(), 1);
@@ -3778,7 +3974,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            super::LocalThreadStore::load_history_window_lines(&plain)
+            super::LocalThreadStore::load_history_window_lines(&plain, None)
                 .await
                 .unwrap()
                 .len(),
@@ -3787,7 +3983,7 @@ mod tests {
         assert!(!plain.exists());
         std::fs::remove_file(&compressed).unwrap();
         assert!(
-            super::LocalThreadStore::load_history_window_lines(&plain)
+            super::LocalThreadStore::load_history_window_lines(&plain, None)
                 .await
                 .is_err()
         );
@@ -4544,9 +4740,8 @@ mod tests {
                 uses_history_base: false,
                 uses_fork_boundary: false,
             };
-            let scan =
-                scan_source(&segment, None, true, None, true, &stop, None, None, false)
-                    .expect("scan snapshot");
+            let scan = scan_source(&segment, None, true, None, true, &stop, None, None, false)
+                .expect("scan snapshot");
             assert_eq!(scan.is_some(), expected, "{ordinals:?}, trim={trim_bytes}");
         }
     }
@@ -4607,6 +4802,7 @@ mod tests {
                 identity,
                 require_exact_identity: true,
                 expected_digest: None,
+                padding_checkpoint: super::PaddingCheckpoint::Absent,
             };
             let scan = scan_source(
                 &segment,
