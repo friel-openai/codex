@@ -45,9 +45,34 @@ fn strict_empty_mcp_read_rejects_all_declarations_and_invalid_layers() {
 }
 
 #[test]
-fn http_discovery_is_incomplete_when_any_declaration_is_filtered() {
+fn http_projection_is_reusable_but_not_empty_with_optional_worker_stdio() {
+    for enabled in [true, false] {
+        let config = format!("[worker]\ncommand='local-only'\nenabled={enabled}");
+        let mut only = toml::from_str::<toml::Value>(&config).unwrap();
+        assert!(retain_supported_http_servers(&mut only, false));
+        assert!(only.as_table().unwrap().is_empty());
+        let declared = format!("[mcp_servers.worker]\ncommand='local-only'\nenabled={enabled}");
+        assert!(require_empty_executor_mcp_response(mcp_response(&[&declared], &[])).is_err());
+
+        let mut mixed: toml::Value =
+            toml::from_str(&format!("{config}\n[http]\nurl='http://127.0.0.1:9'")).unwrap();
+        assert!(retain_supported_http_servers(&mut mixed, false));
+        assert_eq!(mixed.as_table().unwrap().len(), 1);
+        assert!(mixed.get("http").is_some());
+    }
+}
+
+#[test]
+fn http_discovery_is_incomplete_if_a_filtered_server_could_require_authority() {
     for value in [
         "[required]\ncommand='server'\nrequired=true",
+        "[required]\ncommand='server'\nenabled=false\nrequired=true",
+        "[bad]\ncommand=false",
+        "[other]\ncommand='server'\nenvironment_id='other'",
+        "[host]\ncommand='server'\nenv_vars=[{name='X', source='local'}]",
+        "[host]\ncommand='server'\nauth='chatgpt'",
+        "[codex_apps]\ncommand='server'",
+        "[optional]\ncommand='server'\n[required]\ncommand='other'\nrequired=true",
         "[http]\nurl='http://127.0.0.1:9'\nbearer_token_env_var='TOKEN'",
     ] {
         let mut servers = toml::from_str::<toml::Value>(value).expect("config");
