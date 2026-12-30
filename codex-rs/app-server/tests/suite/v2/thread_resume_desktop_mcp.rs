@@ -62,7 +62,7 @@ async fn mount_desktop(server: &MockServer, authorization: &'static str) {
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", authorization))
-        .respond_with(|http: &wiremock::Request| {
+        .respond_with(move |http: &wiremock::Request| {
             let request: Value = serde_json::from_slice(&http.body).expect("MCP request");
             let tool = |name: &str| {
                 json!({
@@ -73,6 +73,14 @@ async fn mount_desktop(server: &MockServer, authorization: &'static str) {
                 })
             };
             let result = match request["method"].as_str() {
+                // The current Desktop transport rejects the missing session
+                // before it dispatches the JSON-RPC request.
+                Some("server/discover") if authorization == AUTHORIZATION => {
+                    return ResponseTemplate::new(400).set_body_json(json!({
+                        "jsonrpc": "2.0", "id": null,
+                        "error": {"code": -32000, "message": "Bad Request: Server not initialized"},
+                    }));
+                }
                 Some("server/discover") => {
                     return ResponseTemplate::new(200).set_body_json(json!({
                         "jsonrpc": "2.0", "id": request["id"],
@@ -580,6 +588,8 @@ async fn desktop_discovery_does_not_initialize_after_unproven_rejections() -> Re
         (200, -32020, "Header mismatch", false),
         (200, -32020, "Server not initialized", true),
         (403, -32020, "Server not initialized", false),
+        (400, -32000, "Request denied", false),
+        (400, -32000, "Bad Request: Server not initialized", true),
     ] {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -588,8 +598,13 @@ async fn desktop_discovery_does_not_initialize_after_unproven_rejections() -> Re
             .and(body_partial_json(json!({"method": "server/discover"})))
             .respond_with(move |http: &wiremock::Request| {
                 let request: Value = http.body_json().expect("MCP discovery request");
+                let id = if status == 400 {
+                    Value::Null
+                } else {
+                    request["id"].clone()
+                };
                 let response = ResponseTemplate::new(status).set_body_json(json!({
-                    "jsonrpc": "2.0", "id": request["id"],
+                    "jsonrpc": "2.0", "id": id,
                     "error": {"code": code, "message": message},
                 }));
                 if challenge {
