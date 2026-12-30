@@ -898,9 +898,14 @@ async fn prepare_with_response_history_once(
         Arc::new(model_context::load_stored_fork_context(lineage.clone(), latest_position).await?)
     };
     trace_fork_stage("loaded_latest_model_context");
-    let preview_before_compaction = if let [RolloutItem::SessionMeta(_), RolloutItem::Compacted(_), ..] = model_context.as_slice()
-        && let Some(end) = history_base
-    {
+    let preview_before_compaction = if let Some(end) = history_base
+        && (!matches!(boundary, ForkBoundary::Latest)
+            || matches!(
+                model_context.as_slice(),
+                [RolloutItem::SessionMeta(_), RolloutItem::Compacted(_), ..]
+            )) {
+        // Explicit boundaries must use the first visible message even when the model
+        // context starts with a later message or no longer contains the opening message.
         let prefix = lineage.clone().truncate_at(end).await?;
         super::thread_history::first_message_preview(store, &prefix).await?
     } else {
