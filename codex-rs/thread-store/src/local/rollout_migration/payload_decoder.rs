@@ -11,7 +11,17 @@ use serde::de::Error as _;
 use serde_json::Value;
 
 pub(super) fn decode(value: Value) -> serde_json::Result<RolloutLine> {
-    if value.get("type").and_then(Value::as_str) == Some("response_item")
+    let kind = value.get("type").and_then(Value::as_str);
+    if kind == Some("event_msg")
+        && value
+            .get("payload")
+            .and_then(|payload| payload.get("error"))
+            .is_some()
+    {
+        // Only the rollout decoder validates and retains rejected audio IDs outside EventMsg.
+        return codex_rollout::decode_rollout_line(value);
+    }
+    if kind == Some("response_item")
         && value
             .get("metadata")
             .and_then(|metadata| metadata.get("delivered_assistant_message"))
@@ -21,7 +31,7 @@ pub(super) fn decode(value: Value) -> serde_json::Result<RolloutLine> {
         return codex_rollout::decode_rollout_line(value);
     }
     if !matches!(
-        value.get("type").and_then(Value::as_str),
+        kind,
         Some("response_item" | "turn_context" | "compacted" | "event_msg")
     ) || !has_only_content_safe_numbers(&value)
     {

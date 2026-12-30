@@ -232,7 +232,9 @@ where
     for &thread_id in &lock_thread_ids {
         _live_writer_guards.push(store.live_writer_locks.lock(thread_id).await);
     }
-    let mut writer_guards = store.acquire_destructive_writer_locks(&lock_thread_ids).await?;
+    let mut writer_guards = store
+        .acquire_destructive_writer_locks(&lock_thread_ids)
+        .await?;
     let mut owned_rollouts_by_thread = checked_owned_rollouts(store, &thread_ids).await?;
     // An existing history database must be accessible before any rollout is removed.
     let _ = super::thread_history::history_db_for_delete(store).await?;
@@ -350,27 +352,6 @@ pub(super) async fn delete_state_rows(
         .map_err(|err| ThreadStoreError::Internal {
             message: format!("failed to delete thread state: {err}"),
         })
-}
-
-fn internal_reference_counts(
-    reference_index: &RolloutReferenceIndex,
-    targeted_rollout_ids: &HashSet<RolloutId>,
-    child_rollout_ids: impl IntoIterator<Item = RolloutId>,
-) -> HashMap<RolloutId, usize> {
-    let mut counts = HashMap::new();
-    for child_rollout_id in child_rollout_ids {
-        let Some(direct_references) = reference_index.direct_references(child_rollout_id) else {
-            continue;
-        };
-        for referenced_rollout_id in direct_references {
-            if *referenced_rollout_id != child_rollout_id
-                && targeted_rollout_ids.contains(referenced_rollout_id)
-            {
-                *counts.entry(*referenced_rollout_id).or_default() += 1;
-            }
-        }
-    }
-    counts
 }
 
 async fn scan_reference_index(

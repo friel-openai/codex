@@ -296,6 +296,7 @@ async fn prepared_spawn_captures_policy_after_fork_history() -> anyhow::Result<(
         &call.step_context,
         &call.call_id,
         ThreadCreateRequest {
+            service_tier: None,
             task_name: "worker".into(),
             fork_mode: Some(SpawnAgentForkMode::FullHistory),
             agent_type: None,

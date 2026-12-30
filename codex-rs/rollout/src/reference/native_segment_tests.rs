@@ -162,7 +162,10 @@ async fn assert_recent_read_counts(home: &Path, chain: &NativeChain) -> io::Resu
                     assert_eq!(
                         recent
                             .iter()
-                            .filter(|line| matches!(line.item, RolloutItem::EventMsg(_)))
+                            .filter(|line| matches!(
+                                line.item,
+                                RolloutItem::EventMsg { event: _, .. }
+                            ))
                             .count(),
                         crate::FRODEX_RECENT_ROLLOUT_SEGMENTS
                     );

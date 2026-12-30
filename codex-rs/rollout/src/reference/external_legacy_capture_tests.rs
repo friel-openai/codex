@@ -546,7 +546,11 @@ async fn legacy_capture_preserves_arbitrary_precision_token_count_payload() -> i
     let captured = capture_external_legacy_rollout_lines(home.path(), &path, thread_id).await?;
 
     assert_rollout_lines_eq(&captured, &[metadata, expected]);
-    let RolloutItem::EventMsg(EventMsg::TokenCount(event)) = &captured[1].item else {
+    let RolloutItem::EventMsg {
+        event: EventMsg::TokenCount(event),
+        ..
+    } = &captured[1].item
+    else {
         panic!("expected token count");
     };
     let info = event.info.as_ref().expect("token usage info");

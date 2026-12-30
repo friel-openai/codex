@@ -418,6 +418,7 @@ async fn materialize_legacy_to_sqlite_inner(
             super::thread_history::apply_legacy_projection(
                 store,
                 thread_id,
+                rollout_path,
                 batch_start_offset,
                 next_offset,
                 initial_ordinal,
@@ -433,6 +434,7 @@ async fn materialize_legacy_to_sqlite_inner(
         super::thread_history::apply_legacy_projection(
             store,
             thread_id,
+            rollout_path,
             batch_start_offset,
             next_offset,
             initial_ordinal,

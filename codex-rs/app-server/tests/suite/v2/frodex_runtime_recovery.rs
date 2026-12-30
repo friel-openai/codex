@@ -169,7 +169,7 @@ fn find_agent_message<'a>(lines: &'a [RolloutLine], message_id: &str) -> &'a Res
             | RolloutItem::Compacted(_)
             | RolloutItem::TurnContext(_)
             | RolloutItem::TokenUsageRecord(_)
-            | RolloutItem::EventMsg(_)
+            | RolloutItem::EventMsg { event: _, .. }
             | RolloutItem::InterAgentCommunicationMetadata { .. }
             | RolloutItem::WorldState(_)
             | RolloutItem::SecurityRiskScore(_)

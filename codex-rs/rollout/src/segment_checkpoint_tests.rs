@@ -64,6 +64,7 @@ fn thread_settings() -> ThreadSettingsAppliedEvent {
     ThreadSettingsAppliedEvent {
         thread_id: None,
         thread_settings: ThreadSettingsSnapshot {
+            spawn_service_tier_override: None,
             disabled_plugin_ids: Vec::new(),
             guardian_retention: None,
             model: "gpt-test".to_string(),
@@ -123,8 +124,8 @@ fn cleared_checkpoint_has_canonical_order_and_descriptor() {
 
     let [
         RolloutItem::Compacted(compacted),
-        RolloutItem::EventMsg(_),
-        RolloutItem::EventMsg(_),
+        RolloutItem::EventMsg { event: _, .. },
+        RolloutItem::EventMsg { event: _, .. },
     ] = checkpoint.items()
     else {
         panic!("cleared checkpoint should contain compaction and current-state records");

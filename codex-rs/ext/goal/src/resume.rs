@@ -34,7 +34,7 @@ pub(crate) struct ResumeGoalTool {
 #[serde(deny_unknown_fields)]
 struct ResumeGoalArgs {}
 
-impl<'call> ToolExecutor<ToolCall<'call>> for ResumeGoalTool {
+impl ToolExecutor for ResumeGoalTool {
     fn tool_name(&self) -> ToolName {
         ToolName::namespaced("frodex", "resume_goal")
     }
@@ -62,11 +62,8 @@ impl<'call> ToolExecutor<ToolCall<'call>> for ResumeGoalTool {
 
     fn handle<'a>(
         &'a self,
-        invocation: ToolCall<'call>,
-    ) -> codex_extension_api::ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+        invocation: ToolCall<'a>,
+    ) -> codex_extension_api::ToolExecutorFuture<'a> {
         Box::pin(async move {
             if !self.runtime.resume_available() {
                 return Err(FunctionCallError::RespondToModel(

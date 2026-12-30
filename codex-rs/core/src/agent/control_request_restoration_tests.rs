@@ -63,9 +63,9 @@ async fn goal_supervisor_alias_guidance_survives_fork_and_segmented_cold_resume_
             enabled: false,
             use_history_notes_extension: false,
             reminder_threshold_tokens: 6_144,
-            reminder_message_template: "Alias reminder: {n_remaining} tokens remain.".to_string(),
-            guidance_message: guidance.to_string(),
-            auto_compact_fallback_prompt: "Save state before rollover.".to_string(),
+            reminder_message_template: "Alias reminder: {n_remaining} tokens remain.".into(),
+            guidance_message: guidance.into(),
+            auto_compact_fallback_prompt: "Save state before rollover.".into(),
             auto_compact_fallback_buffer_tokens: 16_384,
         });
         model_catalog.models.push(model);

@@ -299,6 +299,7 @@ fn checkpoint_lines(message: &str, first_ordinal: u64) -> Vec<RolloutLine> {
     let settings = ThreadSettingsAppliedEvent {
         thread_id: None,
         thread_settings: ThreadSettingsSnapshot {
+            spawn_service_tier_override: None,
             disabled_plugin_ids: Vec::new(),
             guardian_retention: None,
             model: "test-model".to_string(),
@@ -593,7 +594,10 @@ fn event_messages(lines: &[RolloutLine]) -> Vec<&str> {
     lines
         .iter()
         .filter_map(|line| match &line.item {
-            RolloutItem::EventMsg(EventMsg::AgentMessage(event)) => Some(event.message.as_str()),
+            RolloutItem::EventMsg {
+                event: EventMsg::AgentMessage(event),
+                ..
+            } => Some(event.message.as_str()),
             _ => None,
         })
         .collect()
@@ -1065,7 +1069,10 @@ async fn model_context_materialization_recovers_all_uncompacted_legacy_segments(
     let messages = items
         .iter()
         .filter_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::AgentMessage(event)) => Some(event.message.as_str()),
+            RolloutItem::EventMsg {
+                event: EventMsg::AgentMessage(event),
+                ..
+            } => Some(event.message.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -1657,7 +1664,7 @@ async fn nth_user_message_excludes_corresponding_turn_started_and_suffix() -> io
     );
     assert!(lines.iter().all(|line| !matches!(
         &line.item,
-        RolloutItem::EventMsg(EventMsg::TurnStarted(event))
+        RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. }
             if event.turn_id == "turn-at-boundary"
     )));
     assert_eq!(
@@ -1954,7 +1961,7 @@ async fn assert_nth_user_message_ignores_contextual_user_items(
     }));
     assert!(lines.iter().all(|line| !matches!(
         &line.item,
-        RolloutItem::EventMsg(EventMsg::TurnStarted(event))
+        RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. }
             if event.turn_id == "turn-at-boundary"
     )));
     Ok(())

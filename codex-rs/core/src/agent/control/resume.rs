@@ -171,7 +171,7 @@ fn validate_owner_resume_version(
     version: MultiAgentVersion,
     thread_id: ThreadId,
 ) -> CodexResult<()> {
-    if version != MultiAgentVersion::V2 {
+    if !version.uses_v2_runtime() {
         return Err(CodexErr::InvalidRequest(format!(
             "cannot resume multi-agent v2 child {thread_id}: multi-agent v2 is not enabled"
         )));
@@ -191,7 +191,9 @@ impl LocalAgentControl {
             .as_ref()
             .is_some_and(|registered| Arc::ptr_eq(registered, owner))
             || !owner.is_running()
-            || owner.multi_agent_version() != Some(MultiAgentVersion::V2)
+            || !owner
+                .multi_agent_version()
+                .is_some_and(MultiAgentVersion::uses_v2_runtime)
             || !Arc::ptr_eq(
                 &self.runtime.registry,
                 &owner.session.services.local_agent_runtime.registry,
@@ -600,7 +602,7 @@ impl LocalAgentControl {
         let mut inherited_profile_rebinding = None;
         let mut captured_parent_environments = None;
         let mut deny_inherited_authority = false;
-        if multi_agent_version == MultiAgentVersion::V2
+        if multi_agent_version.uses_v2_runtime()
             && let Some(evicted) = &evicted_environments
         {
             config.permissions = evicted.config.permissions.clone();
@@ -625,7 +627,7 @@ impl LocalAgentControl {
             let mut permission_profile =
                 PermissionProfileSnapshot::legacy(stored_thread.permission_profile.clone());
             let mut recorded_profile_checked = false;
-            if multi_agent_version == MultiAgentVersion::V2
+            if multi_agent_version.uses_v2_runtime()
                 && let Some(parent_id) = session_source.parent_thread_id()
                 && stored_parent_thread_id.is_none_or(|stored| stored == parent_id)
                 && initial_history
@@ -640,11 +642,10 @@ impl LocalAgentControl {
                         .iter()
                         .rev()
                         .find_map(|item| match item {
-                            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
-                                if event.thread_id == Some(thread_id) =>
-                            {
-                                Some(&event.thread_settings)
-                            }
+                            RolloutItem::EventMsg {
+                                event: EventMsg::ThreadSettingsApplied(event),
+                                ..
+                            } if event.thread_id == Some(thread_id) => Some(&event.thread_settings),
                             _ => None,
                         })
                 {
@@ -735,10 +736,10 @@ impl LocalAgentControl {
                 } else {
                     deny_inherited_authority = true;
                 }
-            } else if multi_agent_version == MultiAgentVersion::V2 {
+            } else if multi_agent_version.uses_v2_runtime() {
                 deny_inherited_authority = true;
             }
-            if multi_agent_version == MultiAgentVersion::V2
+            if multi_agent_version.uses_v2_runtime()
                 && !recorded_profile_checked
                 && config
                     .config_layer_stack
@@ -759,7 +760,7 @@ impl LocalAgentControl {
                     ))
                 })?;
         }
-        if multi_agent_version == MultiAgentVersion::V2 {
+        if multi_agent_version.uses_v2_runtime() {
             config.service_tier = evicted_environments
                 .as_ref()
                 .filter(|evicted| evicted.has_independent_service_tier)
@@ -1190,7 +1191,7 @@ impl LocalAgentControl {
         // attachment path as freshly spawned threads.
         state.notify_thread_created(resumed_thread.thread_id);
         let pathless_multi_agent_child = agent_metadata.agent_path.is_none();
-        if multi_agent_version != MultiAgentVersion::V2
+        if !multi_agent_version.uses_v2_runtime()
             || pathless_multi_agent_child
             || crate::goal_supervisor::is_goal_supervisor_helper_source(&notification_source)
         {
@@ -1251,6 +1252,7 @@ mod owner_resume_version_tests {
             .clone()
             .materialize_project_roots_with_workspace_roots(&roots);
         let settings = ThreadSettingsSnapshot {
+            spawn_service_tier_override: None,
             model: "test-model".to_string(),
             model_provider_id: "test-provider".to_string(),
             service_tier: None,
@@ -1341,12 +1343,13 @@ mod owner_resume_version_tests {
         });
         let effective = crate::session::configured_or_persisted_multi_agent_version(
             &history,
-            config.multi_agent_version_override(),
+            config.multi_agent_version_override(/*selected*/ None),
         )
         .expect("configured version");
         assert_eq!(effective, MultiAgentVersion::Disabled);
         assert!(validate_owner_resume_version(effective, thread_id).is_err());
         assert!(validate_owner_resume_version(MultiAgentVersion::V2, thread_id).is_ok());
+        assert!(validate_owner_resume_version(MultiAgentVersion::V3, thread_id).is_ok());
         assert!(validate_owner_resume_version(MultiAgentVersion::V1, thread_id).is_err());
     }
 }

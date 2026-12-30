@@ -56,7 +56,7 @@ fn native_append_retains_display_items_and_exact_model_prefix() {
     let native = native_import_items(thread_id, &source).expect("native imported messages");
     let suffix = plan_append(&native, &history).expect("native suffix");
     assert!(
-        matches!(suffix.first(), Some(RolloutItem::EventMsg(EventMsg::ItemCompleted(event)))
+        matches!(suffix.first(), Some(RolloutItem::EventMsg { event: EventMsg::ItemCompleted(event), .. })
         if event.thread_id == thread_id && event.turn_id == "external-import-turn-1")
     );
     assert_eq!(
@@ -69,7 +69,13 @@ fn native_append_retains_display_items_and_exact_model_prefix() {
     assert_eq!(
         suffix
             .iter()
-            .filter(|item| matches!(item, RolloutItem::EventMsg(EventMsg::ItemCompleted(_))))
+            .filter(|item| matches!(
+                item,
+                RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(_),
+                    ..
+                }
+            ))
             .count(),
         2
     );
@@ -90,15 +96,15 @@ fn native_append_preserves_moderated_message_identity() {
     let message = source
         .iter_mut()
         .find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::AgentMessage(message))
-                if message.message == "answer" =>
-            {
-                Some(message)
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::AgentMessage(message),
+                ..
+            } if message.message == "answer" => Some(message),
             _ => None,
         })
         .expect("assistant event exists");
     message.moderation = Some(TargetedAnswerModeration {
+        prompt_wellbeing_results: None,
         item_id: "moderated-item".to_string(),
         moderated: true,
         display: None,
@@ -108,7 +114,10 @@ fn native_append_preserves_moderated_message_identity() {
     let (event, message) = native
         .iter()
         .find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => match &event.item {
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } => match &event.item {
                 TurnItem::AgentMessage(message) if message.id == "moderated-item" => {
                     Some((event, message))
                 }

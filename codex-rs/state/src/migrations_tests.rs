@@ -299,7 +299,10 @@ async fn concurrent_state_start_waits_past_busy_timeout_for_writer() {
     let holder_sqlite = crate::SqliteConfig::new_for_testing(sqlite_home.as_path().abs());
     let waiting_sqlite = crate::SqliteConfig::new_for_testing(sqlite_home.as_path().abs());
     let holder_pool = holder_sqlite
-        .open_state_db(&runtime_state_migrator(), /*telemetry_override*/ None)
+        .open_state_db(
+            &migrator_through(/*version*/ 47),
+            /*telemetry_override*/ None,
+        )
         .await
         .expect("initial state database should migrate");
     let waiting_pool = waiting_sqlite
@@ -374,7 +377,10 @@ async fn concurrent_process_state_start_waits_for_writer_release() {
     });
     let sqlite = crate::SqliteConfig::new_for_testing(sqlite_home.as_path().abs());
     let pool = sqlite
-        .open_state_db(&runtime_state_migrator(), /*telemetry_override*/ None)
+        .open_state_db(
+            &migrator_through(/*version*/ 47),
+            /*telemetry_override*/ None,
+        )
         .await
         .expect("initial state database should migrate");
     let mut connection = pool.acquire().await.expect("holder connection should open");
@@ -762,6 +768,35 @@ fn released_frodex_state_migrator() -> Migrator {
         create_schemas: STATE_MIGRATOR.create_schemas.clone(),
         no_tx: STATE_MIGRATOR.no_tx,
     }
+}
+
+#[tokio::test]
+async fn collision_repairs_accept_official_predecessors_with_opposite_line_endings()
+-> anyhow::Result<()> {
+    for mut old in [
+        migrator_with_frodex_goal_supervisor_collision(33, FRODEX_GOAL_SUPERVISOR_MIGRATION_SQL),
+        released_frodex_state_migrator(),
+    ] {
+        let first = &mut old.migrations.to_mut()[0];
+        *first = with_opposite_line_endings(first);
+        let (version, checksum) = (first.version, first.checksum.to_vec());
+        let home = tempfile::tempdir()?;
+        let sqlite = crate::SqliteConfig::new_for_testing(home.path().abs());
+        let pool = sqlite.open_read_write_pool(&sqlite.state_db_path()).await?;
+        old.run(&pool).await?;
+        pool.close().await;
+        let reopened = sqlite
+            .open_state_db(&runtime_state_migrator(), /*telemetry_override*/ None)
+            .await?;
+        let retained: Vec<u8> =
+            sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version = ?")
+                .bind(version)
+                .fetch_one(&reopened)
+                .await?;
+        assert_eq!(retained, checksum);
+        reopened.close().await;
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -2472,9 +2507,11 @@ async fn opposite_line_endings_survive_upgrade_and_reopen_with_an_active_writer(
         .await?;
     let mut connection = pool.acquire().await?;
     let writer = connection.begin_with("BEGIN IMMEDIATE").await?;
-    let reopened = sqlite
-        .open_state_db(&current, /*telemetry_override*/ None)
-        .await?;
+    let reopened = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        sqlite.open_state_db(&current, /*telemetry_override*/ None),
+    )
+    .await??;
     let applied: Vec<(i64, Vec<u8>)> =
         sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&reopened)

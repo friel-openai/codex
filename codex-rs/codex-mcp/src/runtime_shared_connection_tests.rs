@@ -48,6 +48,7 @@ fn published_executor_config_requires_the_same_selection_and_environment() {
     config.mcp_server_catalog = catalog.build();
     let runtime = McpRuntime::empty(/*prefix_mcp_tool_names*/ true);
     runtime.current.store(Arc::new(PublishedMcpRuntime {
+        startup_input: None,
         connections: Arc::new(McpConnectionSet::empty(true)),
         config: Some(Arc::new(config)),
         auth: None,

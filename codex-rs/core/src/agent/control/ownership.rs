@@ -493,7 +493,7 @@ impl LocalAgentControl {
                     | RolloutItem::TurnContext(_)
                     | RolloutItem::WorldState(_)
                     | RolloutItem::SecurityRiskScore(_)
-                    | RolloutItem::EventMsg(_) => None,
+                    | RolloutItem::EventMsg { event: _, .. } => None,
                 })
                 .unwrap_or(SessionSource::Cli);
         let root_control = LocalAgentControl::new(
@@ -891,9 +891,10 @@ pub(super) async fn persisted_thread_workspace_roots(
             .into_iter()
             .rev()
             .find_map(|item| match item {
-                RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                    event.thread_settings.workspace_roots
-                }
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadSettingsApplied(event),
+                    ..
+                } => event.thread_settings.workspace_roots,
                 RolloutItem::SessionMeta(_)
                 | RolloutItem::DynamicToolsUpdated { .. }
                 | RolloutItem::TurnContext(_)
@@ -907,7 +908,7 @@ pub(super) async fn persisted_thread_workspace_roots(
                 | RolloutItem::Compacted(_)
                 | RolloutItem::WorldState(_)
                 | RolloutItem::SecurityRiskScore(_)
-                | RolloutItem::EventMsg(_) => None,
+                | RolloutItem::EventMsg { event: _, .. } => None,
             }),
     )
 }

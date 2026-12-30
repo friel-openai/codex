@@ -90,6 +90,7 @@ impl App {
         let launch_config = self.placed_side_launch_config();
         let handoff = match app_server
             .prepare_fork_handoff(
+                &self.local_settings,
                 Self::standalone_side_config(&launch_config),
                 parent_thread_id,
             )

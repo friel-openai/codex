@@ -81,9 +81,10 @@ fn latest_persisted_resume_settings(history: &[RolloutItem]) -> Option<Persisted
                         .iter()
                         .rev()
                         .find_map(|item| match item {
-                            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                                Some(event)
-                            }
+                            RolloutItem::EventMsg {
+                                event: EventMsg::ThreadSettingsApplied(event),
+                                ..
+                            } => Some(event),
                             _ => None,
                         })
                 });
@@ -97,7 +98,10 @@ fn latest_persisted_resume_settings(history: &[RolloutItem]) -> Option<Persisted
                             RolloutItem::TurnContext(turn_context) => {
                                 turn_context.approvals_reviewer
                             }
-                            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => Some(
+                            RolloutItem::EventMsg {
+                                event: EventMsg::ThreadSettingsApplied(event),
+                                ..
+                            } => Some(
                                 event
                                     .thread_settings
                                     .requested_approvals_reviewer
@@ -113,9 +117,10 @@ fn latest_persisted_resume_settings(history: &[RolloutItem]) -> Option<Persisted
                     ),
                 })
             }
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                Some(unowned_resume_settings(event))
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } => Some(unowned_resume_settings(event)),
             _ => None,
         })
 }

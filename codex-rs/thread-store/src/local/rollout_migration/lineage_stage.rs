@@ -705,7 +705,10 @@ where
                             previous.ordinal == Some(ordinal)
                                 && matches!(
                                     previous.item,
-                                    RolloutItem::EventMsg(EventMsg::TokenCount(_))
+                                    RolloutItem::EventMsg {
+                                        event: EventMsg::TokenCount(_),
+                                        ..
+                                    }
                                 )
                         },
                     )

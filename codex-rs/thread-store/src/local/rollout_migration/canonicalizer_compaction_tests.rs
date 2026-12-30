@@ -107,7 +107,7 @@ async fn visible_modern_compaction_preserves_post_completion_desktop_turn() {
         native.handle_paginated_rollout_item(item);
     }
     assert_eq!(native.finish(), build_turns_from_rollout_items(&source));
-    assert!(output.iter().any(|item| matches!(item, RolloutItem::EventMsg(EventMsg::TurnStarted(event)) if event.turn_id == "rollout-2")));
+    assert!(output.iter().any(|item| matches!(item, RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. } if event.turn_id == "rollout-2")));
     assert_eq!(
         output.iter().find_map(|item| match item {
             RolloutItem::Compacted(item) => Some(item.as_ref()),

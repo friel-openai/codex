@@ -267,6 +267,7 @@ async fn benchmark_supplied_lineage_bulk_projection() {
         thread_history::apply_projection(
             &store,
             reference,
+            /*rollout_path*/ None,
             /*start_offset*/ 0,
             offset,
             start,
@@ -280,6 +281,7 @@ async fn benchmark_supplied_lineage_bulk_projection() {
         thread_history::apply_projection(
             &store,
             reference_root,
+            /*rollout_path*/ None,
             /*start_offset*/ 0,
             offset,
             start,

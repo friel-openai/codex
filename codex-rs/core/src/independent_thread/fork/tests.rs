@@ -19,8 +19,8 @@ use codex_login::CodexAuth;
 use codex_model_provider::create_model_provider;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Personality;
+use codex_protocol::dynamic_tools::DynamicToolCallResult;
 use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
-use codex_protocol::dynamic_tools::DynamicToolResponse;
 use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ContentItem;
@@ -83,7 +83,7 @@ async fn invalid_fork_arguments_are_rejected_before_creation(
         turn,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-        call_id: "blank-section".to_string(),
+        call_id: "blank-section".into(),
         native_call: None,
         environments: ToolEnvironments::All,
         tool_name: ToolName::namespaced("frodex", "fork_thread"),
@@ -248,9 +248,8 @@ fn fork_runs_from_completed_history_without_a_goal(
                             .session
                             .notify_dynamic_tool_response(
                                 &call.id,
-                                DynamicToolResponse {
-                                    content_items: Vec::new(),
-                                    success: false,
+                                DynamicToolCallResult::Error {
+                                    error_message: "placement unavailable".to_string(),
                                 },
                             )
                             .await;
@@ -423,7 +422,7 @@ fn rejected_start_returns_the_created_thread() -> anyhow::Result<()> {
         let persisted = fork.read_thread(true, true).await?;
         assert!(persisted.rollout_path.is_some());
         assert!(!persisted.history.expect("persisted fork history").items.iter().any(|item| {
-            matches!(item, RolloutItem::EventMsg(EventMsg::TurnStarted(event)) if event.turn_id == "unfinished")
+            matches!(item, RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. } if event.turn_id == "unfinished")
         }), "the durable fork must not reintroduce its parent's open turn");
         source.thread.shutdown_and_wait().await?;
         fork.shutdown_and_wait().await?;
@@ -502,7 +501,7 @@ async fn tool_invocation(
         turn,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-        call_id: "fork-call".to_string(),
+        call_id: "fork-call".into(),
         native_call: None,
         environments: ToolEnvironments::All,
         tool_name: ToolName::namespaced("frodex", "fork_thread"),

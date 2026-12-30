@@ -246,14 +246,7 @@ fn event_only_user_messages_define_reference_boundaries() {
             .expect("count through terminal turn"),
         2
     );
-    let expected = serde_json::to_value(&rollout[..3]).expect("serialize expected rollout");
-    assert_eq!(
-        serde_json::to_value(truncate_rollout_before_nth_user_message_from_start(
-            rollout, /*n_from_start*/ 1,
-        ))
-        .expect("serialize truncated rollout"),
-        expected
-    );
+    assert_eq!(fork_prefix_len(&rollout, /*n*/ 1), 3);
 }
 
 #[test]
@@ -276,14 +269,7 @@ fn truncating_before_user_message_preserves_metadata_and_removes_its_turn_starte
         turn_completed("turn-2"),
     ];
 
-    let expected = serde_json::to_value(&rollout[..3]).expect("serialize expected rollout");
-    assert_eq!(
-        serde_json::to_value(truncate_rollout_before_nth_user_message_from_start(
-            rollout, /*n_from_start*/ 1,
-        ))
-        .expect("serialize truncated rollout"),
-        expected
-    );
+    assert_eq!(fork_prefix_len(&rollout, /*n*/ 1), 3);
 }
 
 #[test]

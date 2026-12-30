@@ -558,7 +558,7 @@ async fn certified_active_checkpoint_accepts_literal_decimal_rate_limits() {
     assert!(context.items.iter().any(|item| {
         matches!(
             item,
-            RolloutItem::EventMsg(EventMsg::TokenCount(event))
+            RolloutItem::EventMsg { event: EventMsg::TokenCount(event), .. }
                 if event
                     .rate_limits
                     .as_ref()
@@ -651,6 +651,7 @@ async fn modern_unmarked_compaction_retains_sticky_state_from_predecessor() {
             ThreadSettingsAppliedEvent {
                 thread_id: Some(root_id),
                 thread_settings: ThreadSettingsSnapshot {
+                    spawn_service_tier_override: None,
                     model: "sticky-model".to_string(),
                     model_provider_id: "sticky-provider".to_string(),
                     service_tier: Some("priority".to_string()),
@@ -3080,6 +3081,7 @@ fn certified_cleared_checkpoint(message: &str) -> CertifiedSegmentStateCheckpoin
         ThreadSettingsAppliedEvent {
             thread_id: None,
             thread_settings: ThreadSettingsSnapshot {
+                spawn_service_tier_override: None,
                 model: "test-model".to_string(),
                 model_provider_id: "test-provider".to_string(),
                 service_tier: None,

@@ -51,6 +51,7 @@ async fn delete_sends_current_only_descendants_to_the_thread_store() -> Result<(
         ClientRequest::ThreadDelete {
             request_id: next_request_id(),
             params: ThreadDeleteParams {
+                saved_side_chat_ids: None,
                 thread_id: fixture.root_thread_id.to_string(),
             },
         },
@@ -84,6 +85,7 @@ async fn partial_delete_notifies_and_retires_only_the_successful_current_branch(
         .request(ClientRequest::ThreadDelete {
             request_id: next_request_id(),
             params: ThreadDeleteParams {
+                saved_side_chat_ids: None,
                 thread_id: fixture.root_thread_id.to_string(),
             },
         })

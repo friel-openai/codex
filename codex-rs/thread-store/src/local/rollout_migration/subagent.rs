@@ -43,7 +43,10 @@ pub(super) async fn select_bounded_context(
             };
             if matches!(
                 line.item,
-                RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_))
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadRolledBack(_),
+                    ..
+                }
             ) {
                 // RollbackPlanner must preserve retained admission before deleting the suffix.
                 // The bounded-copy writer does not interpret rollback records.
