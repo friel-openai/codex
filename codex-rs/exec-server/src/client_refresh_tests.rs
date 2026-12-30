@@ -54,6 +54,36 @@ fn requested_worker_handshake_needs_a_literal_loopback_and_bearer() {
             http_headers.insert("authorization", authorization.parse().unwrap());
         }
         assert_eq!(is_authenticated_loopback(&transport), allowed);
+        let client = LazyRemoteExecServerClient::new(
+            transport,
+            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+        );
+        assert_eq!(client.worker_upsert_options().is_some(), allowed);
+    }
+}
+
+#[test]
+fn worker_upsert_requires_one_nonempty_bearer_token() {
+    for values in [
+        vec!["Bearer first", "Bearer second"],
+        vec!["Bearer first,second"],
+        vec!["Bearer ="],
+        vec!["Bearer a=b"],
+    ] {
+        let mut transport = ExecServerTransportParams::websocket_url(
+            "ws://127.0.0.1:1234".into(),
+            DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT,
+        );
+        if let ExecServerTransportParams::WebSocketUrl { http_headers, .. } = &mut transport {
+            for value in values {
+                http_headers.append("authorization", value.parse().unwrap());
+            }
+        }
+        let client = LazyRemoteExecServerClient::new(
+            transport,
+            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+        );
+        assert!(client.worker_upsert_options().is_none());
     }
 }
 

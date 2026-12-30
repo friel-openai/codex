@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use codex_config::ScopedSkillsConfig;
@@ -26,6 +27,65 @@ use crate::protocol::INITIALIZE_METHOD;
 use crate::protocol::INITIALIZED_METHOD;
 use crate::protocol::JSONRPCMessage;
 use crate::protocol::JSONRPCResponse;
+
+#[tokio::test]
+async fn worker_continuity_requires_uninterrupted_identical_upserts() {
+    let manager = EnvironmentManager::default_for_tests();
+    let options = RemoteEnvironmentOptions {
+        exec_server_url: "ws://127.0.0.1:8765".into(),
+        connect_timeout: Some(Duration::from_secs(1)),
+        http_headers: HashMap::from([
+            ("authorization".into(), "Bearer test-token==".into()),
+            ("x-scope".into(), "one".into()),
+        ]),
+    };
+    let skills = ScopedSkillsConfig {
+        required: vec!["first".into()],
+    };
+    let register = |options, skills| {
+        manager
+            .upsert_environment_with_options("worker".into(), options, skills)
+            .unwrap();
+        manager.get_environment("worker").unwrap()
+    };
+    let original = || register(options.clone(), skills.clone());
+    let first = original();
+    let key = first.worker_registration_continuity().unwrap().clone();
+    drop(first);
+    for _ in 0..2 {
+        assert!(Arc::ptr_eq(
+            &key,
+            original().worker_registration_continuity().unwrap()
+        ));
+    }
+    for change in ["bearer", "header", "timeout", "url", "skills", "remove"] {
+        let before = original();
+        let mut changed = options.clone();
+        let mut other_skills = skills.clone();
+        match change {
+            "bearer" => {
+                *changed.http_headers.get_mut("authorization").unwrap() = "Bearer other".into()
+            }
+            "header" => *changed.http_headers.get_mut("x-scope").unwrap() = "two".into(),
+            "timeout" => changed.connect_timeout = Some(Duration::from_secs(2)),
+            "url" => changed.exec_server_url.push_str("/new"),
+            "skills" => other_skills.required.clear(),
+            "remove" => {
+                manager.remove_environment("worker").unwrap();
+            }
+            _ => unreachable!(),
+        };
+        drop(register(changed, other_skills));
+        let restored = original();
+        assert!(
+            !Arc::ptr_eq(
+                before.worker_registration_continuity().unwrap(),
+                restored.worker_registration_continuity().unwrap(),
+            ),
+            "{change}"
+        );
+    }
+}
 
 #[test]
 fn remote_environment_options_redact_header_values() {
