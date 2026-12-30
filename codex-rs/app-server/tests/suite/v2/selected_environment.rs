@@ -1,6 +1,10 @@
 use std::fs::OpenOptions;
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Read;
 use std::io::Write;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
@@ -125,8 +129,9 @@ async fn wait_for_optional_secondary_verification(
 async fn register_inert_restart_workers(
     app: &mut TestAppServer,
     address: std::net::SocketAddr,
+    count: usize,
 ) -> Result<()> {
-    for index in 0..37 {
+    for index in 0..count {
         let request = app
             .send_raw_request(
                 "environment/add",
@@ -196,6 +201,117 @@ async fn saved_restart_settings(path: &Path) -> Result<ThreadSettingsSnapshot> {
             _ => None,
         })
         .context("saved child settings")
+}
+
+fn attach_child_metadata_predecessor(codex_home: &Path, child_path: &Path) -> Result<PathBuf> {
+    let mut child = BufReader::new(std::fs::File::open(child_path)?);
+    let mut child_header = Vec::new();
+    child.read_until(b'\n', &mut child_header)?;
+    let mut child_line = codex_rollout::parse_rollout_line_bytes(&child_header)?;
+    assert_eq!(child_line.ordinal, Some(0));
+    let RolloutItem::SessionMeta(child_meta) = &child_line.item else {
+        anyhow::bail!("child rollout starts without session metadata");
+    };
+    assert!(child_meta.meta.history_base.is_none());
+    assert!(child_meta.meta.forked_from_id.is_none());
+    let child_id = child_meta.meta.id;
+    let predecessor_id = ThreadId::new();
+    let predecessor_filename =
+        codex_rollout::history_rollout_path_with_rollout_id(child_path, predecessor_id)
+            .context("rotated child predecessor path")?;
+    let filename = predecessor_filename
+        .file_name()
+        .context("predecessor filename")?;
+    let (year, month, day) =
+        codex_rollout::rollout_date_parts(filename).context("predecessor date")?;
+    let predecessor_directory = codex_home
+        .join(codex_rollout::SESSIONS_SUBDIR)
+        .join(codex_rollout::ROLLOUT_SEGMENTS_SUBDIR)
+        .join(year)
+        .join(month)
+        .join(day);
+    std::fs::create_dir_all(&predecessor_directory)?;
+    let predecessor_path = predecessor_directory.join(filename);
+    assert_eq!(
+        codex_rollout::thread_id_from_path(&predecessor_path),
+        Some(child_id)
+    );
+    assert_eq!(
+        codex_rollout::rollout_id_from_path(&predecessor_path),
+        Some(predecessor_id)
+    );
+    let mut predecessor_line = child_line.clone();
+    let RolloutItem::SessionMeta(predecessor_meta) = &mut predecessor_line.item else {
+        unreachable!("the child header was checked above");
+    };
+    predecessor_meta.meta.segment_id = Some(codex_protocol::SegmentId::new());
+    let mut predecessor = serde_json::to_vec(&predecessor_line)?;
+    predecessor.push(b'\n');
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&predecessor_path)?
+        .write_all(&predecessor)?;
+    child_line.ordinal = Some(1);
+    let RolloutItem::SessionMeta(child_meta) = &mut child_line.item else {
+        unreachable!("the child header was checked above");
+    };
+    if let Some(start) = &mut child_meta.meta.subagent_history_start_ordinal {
+        *start = start
+            .checked_add(1)
+            .context("child history ordinal overflow")?;
+    }
+    child_meta.meta.history_base = Some(codex_protocol::protocol::HistoryPosition {
+        thread_id: predecessor_id,
+        end_ordinal_exclusive: 1,
+        end_byte_offset: u64::try_from(predecessor.len())?,
+    });
+    let mut rewritten = serde_json::to_vec(&child_line)?;
+    rewritten.push(b'\n');
+    let mut tail = String::new();
+    child.read_to_string(&mut tail)?;
+    for (index, encoded) in tail.lines().enumerate() {
+        let mut line = codex_rollout::parse_rollout_line(encoded)?;
+        let old_ordinal = u64::try_from(index)?
+            .checked_add(1)
+            .context("ordinal overflow")?;
+        assert_eq!(line.ordinal, Some(old_ordinal));
+        assert!(!matches!(
+            &line.item,
+            RolloutItem::RolloutReference(_) | RolloutItem::Compacted(_)
+        ));
+        line.ordinal = Some(old_ordinal.checked_add(1).context("ordinal overflow")?);
+        serde_json::to_writer(&mut rewritten, &line)?;
+        rewritten.push(b'\n');
+    }
+    std::fs::write(child_path, rewritten)?;
+    Ok(predecessor_path)
+}
+
+async fn clear_synthetic_child_projection(codex_home: &Path, child_id: &str) -> Result<()> {
+    let history_db = codex_state::SqliteConfig::new_for_testing(codex_home.to_path_buf().abs())
+        .thread_history_db_path();
+    if !history_db.exists() {
+        return Ok(());
+    }
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(history_db),
+    )
+    .await?;
+    let mut transaction = pool.begin().await?;
+    for statement in [
+        "DELETE FROM thread_items WHERE thread_id = ?",
+        "DELETE FROM thread_turns WHERE thread_id = ?",
+        "DELETE FROM thread_history_projection_state WHERE thread_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(child_id)
+            .execute(&mut *transaction)
+            .await?;
+    }
+    transaction.commit().await?;
+    pool.close().await;
+    Ok(())
 }
 
 fn response_input_contains_call_output(
@@ -1091,6 +1207,11 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
 #[test_case::test_case(true, false, true, false, true, 38, false, false, false, true, false; "priority_named_workspace_parent_legacy_child")]
 #[test_case::test_case(true, false, true, false, true, 39, false, false, false, true, false; "priority_named_workspace_parent_then_narrows_denied")]
 #[test_case::test_case(true, false, true, false, true, 40, false, false, false, true, false; "priority_named_workspace_parent_disjoint_worker_denied")]
+#[test_case::test_case(true, false, true, false, true, 41, true, false, false, true, false; "legacy_39_distinct_parent_child_workers")]
+#[test_case::test_case(true, false, true, false, true, 42, true, false, false, true, false; "legacy_39_three_primary_roots")]
+#[test_case::test_case(true, false, true, false, true, 43, true, false, false, true, false; "named_39_three_primary_roots")]
+#[test_case::test_case(false, false, true, false, true, 44, true, false, false, true, false; "rotated_legacy_39_three_primary_roots")]
+#[test_case::test_case(false, false, true, false, true, 45, true, false, false, true, false; "rotated_named_39_three_primary_roots")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
     fork: bool,
@@ -1115,11 +1236,15 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
 
     let changed_approval = selection_order == 31;
     let pre_parent_child_turn = selection_order == 32;
-    let explicit_start_workspace = matches!(selection_order, 34 | 36..=40);
+    let rotated_child = matches!(selection_order, 44 | 45);
+    let distinct_parent_worker = matches!(selection_order, 41..=45);
+    let three_primary_roots = matches!(selection_order, 42..=45);
+    let named_start_workspace = matches!(selection_order, 43 | 45);
+    let explicit_start_workspace = matches!(selection_order, 34 | 36..=42 | 44);
     let explicit_start_read_only = selection_order == 35;
     let strict_current_default = selection_order == 36;
     let explicit_resume_workspace = selection_order == 37;
-    let named_resume_workspace = matches!(selection_order, 38..=40);
+    let named_resume_workspace = matches!(selection_order, 38..=45);
     let named_parent_then_narrows = selection_order == 39;
     let named_disjoint_worker = selection_order == 40;
     let expected_default_denial = matches!(selection_order, 34 | 36);
@@ -1128,11 +1253,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
         30 => 12,
         31 | 32 => 29,
         33 => 17,
-        34 | 36..=40 => 15,
+        34 | 36..=45 => 15,
         35 => 18,
         order => order,
     };
     const REMOTE_ID: &str = "child-worker";
+    const PARENT_REMOTE_ID: &str = "parent-worker";
     let explicit_selection =
         named_disjoint_worker || matches!(selection_order, 1..=3 | 5 | 7..=9 | 11 | 16 | 21);
     let initially_connected = selection_order != 0;
@@ -1142,6 +1268,17 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
     let isolated_home = codex_home.path().to_str().context("UTF-8 test home")?;
     let workspace_dir = TempDir::new()?;
     let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
+    let workspace_roots = if three_primary_roots {
+        let nested_workspace = workspace.join("nested");
+        std::fs::create_dir(nested_workspace.as_path())?;
+        vec![
+            workspace.clone(),
+            nested_workspace,
+            AbsolutePathBuf::from_absolute_path("/frodex-worker-disjoint-root")?,
+        ]
+    } else {
+        vec![workspace.clone()]
+    };
     let worker_workspace_dir = TempDir::new()?;
     let worker_workspace = if named_disjoint_worker || matches!(selection_order, 9 | 16) {
         worker_workspace_dir
@@ -1313,9 +1450,33 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
         )?;
     }
     let requests = Arc::new(InstructionDiscoveryRequests::default());
+    let parent_worker_requests = Arc::new(InstructionDiscoveryRequests::default());
     let instructions = Arc::new(std::sync::Mutex::new(
         "parent worker instructions".to_string(),
     ));
+    let mut parent_worker_stop = None;
+    let mut parent_worker_executor = None;
+    let parent_worker_address = if distinct_parent_worker {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let (stop, stopped) = oneshot::channel();
+        parent_worker_stop = Some(stop);
+        parent_worker_executor = Some(AbortOnDropHandle::new(tokio::spawn(
+            serve_instruction_discovery_executor(
+                listener,
+                InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+                    source: remote_source.clone(),
+                    instructions: Arc::clone(&instructions),
+                    gate: None,
+                },
+                Arc::clone(&parent_worker_requests),
+                stopped,
+            ),
+        )));
+        Some(address)
+    } else {
+        None
+    };
     let startup_gate = Arc::new(Semaphore::new(0));
     let mut stop = None;
     let mut executor = None;
@@ -1377,12 +1538,31 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
         let _: serde_json::Value =
             timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
     }
+    if let Some(address) = parent_worker_address {
+        let request = app
+            .send_raw_request(
+                "environment/add",
+                Some(json!({"environmentId": PARENT_REMOTE_ID, "execServerUrl": format!("ws://{address}")})),
+            )
+            .await?;
+        let _: serde_json::Value =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    }
     if many_workers {
-        register_inert_restart_workers(&mut app, inert_addr).await?;
+        register_inert_restart_workers(
+            &mut app,
+            inert_addr,
+            if distinct_parent_worker { 36 } else { 37 },
+        )
+        .await?;
     }
     let start_id = app
         .send_thread_start_request(ThreadStartParams {
             cwd: Some(workspace.to_string_lossy().into_owned()),
+            permissions: named_start_workspace.then(|| ":workspace".to_string()),
+            runtime_workspace_roots: distinct_parent_worker.then(|| vec![workspace.clone()]),
+            history_mode: distinct_parent_worker
+                .then_some(codex_app_server_protocol::ThreadHistoryMode::Paginated),
             sandbox: if explicit_start_workspace {
                 Some(codex_app_server_protocol::SandboxMode::WorkspaceWrite)
             } else if explicit_start_read_only {
@@ -1621,6 +1801,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
 
     let mut child_id: Option<String> = None;
     let mut saved_child_settings = None;
+    let mut saved_child_order = None;
     for (phase, tool, args) in [
         (
             "fresh",
@@ -1800,6 +1981,8 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                 BOUNDED_RESUME_TIMEOUT,
                 app.start_turn_and_wait_for_completion(TurnStartParams {
                     environments: (phase == "revoked").then(|| local_only.clone()),
+                    runtime_workspace_roots: (phase == "fresh" && three_primary_roots)
+                        .then(|| workspace_roots.clone()),
                     permissions: (phase == "resumed"
                         && (selection_order == 17 || named_parent_then_narrows))
                         .then(|| ":read-only".to_string()),
@@ -1955,6 +2138,59 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                     .any(|command| command.contains(output_marker)),
                 "the child command did not reach process/start"
             );
+            if phase == "resumed" && three_primary_roots {
+                let process_requests = requests.process_requests.lock().unwrap();
+                let request = process_requests
+                    .iter()
+                    .find(|request| request["argv"].to_string().contains(output_marker))
+                    .context("resumed child process request")?;
+                let sandbox: codex_exec_server::FileSystemSandboxContext =
+                    serde_json::from_value(request["sandbox"].clone())?;
+                let worker_root = PathUri::from_abs_path(&workspace);
+                assert_eq!(sandbox.workspace_roots, vec![worker_root.clone()]);
+                assert_eq!(
+                    sandbox.permissions.network_sandbox_policy(),
+                    codex_protocol::permissions::NetworkSandboxPolicy::Restricted
+                );
+                let actual = sandbox.permissions.file_system_sandbox_policy();
+                let worker = PermissionProfile::workspace_write()
+                    .materialize_project_roots_with_path_uris(std::slice::from_ref(&worker_root))
+                    .file_system_sandbox_policy();
+                let retained = PermissionProfile::workspace_write()
+                    .materialize_project_roots_with_workspace_roots(&workspace_roots)
+                    .file_system_sandbox_policy();
+                for entry in &actual.entries {
+                    if entry.access.can_write() {
+                        assert!(
+                            worker.entries.contains(entry),
+                            "unexpected worker write grant: {entry:?}"
+                        );
+                    }
+                }
+                for entry in &retained.entries {
+                    if !entry.access.can_write() {
+                        assert!(
+                            actual.entries.contains(entry),
+                            "lost child restriction: {entry:?}"
+                        );
+                    }
+                }
+                let context = codex_protocol::permissions::FileSystemSandboxPolicyContext {
+                    cwd: &sandbox.cwd,
+                    workspace_roots: &sandbox.workspace_roots,
+                    user_home_dir: sandbox.user_home_dir.as_ref(),
+                    temporary_directories: sandbox.temporary_directories.as_deref(),
+                };
+                assert!(actual.can_write_path(&worker_root.join("test-file")?, &context));
+                let excluded = PathUri::from_abs_path(&workspace_roots[2]).join("test-file")?;
+                assert!(!actual.can_write_path(&excluded, &context));
+                let nested = PathUri::from_abs_path(&workspace_roots[1]);
+                for name in [".git", ".agents", ".codex", ".aws"] {
+                    assert!(
+                        !actual.can_write_path(&nested.join(name)?.join("test-file")?, &context)
+                    );
+                }
+            }
             anyhow::ensure!(
                 child_first
                     .expect("child request")
@@ -1993,6 +2229,93 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                     "first app-server did not exit cleanly: {status}"
                 );
                 drop(app);
+                if distinct_parent_worker {
+                    if rotated_child {
+                        // A metadata-only predecessor tests same-thread rotation without
+                        // duplicating turns already present in the synthetic child head.
+                        let predecessor = attach_child_metadata_predecessor(
+                            codex_home.path(),
+                            child_path.as_path(),
+                        )?;
+                        let materialized = codex_rollout::materialize_rollout_lines(
+                            codex_home.path(),
+                            child_path.as_path(),
+                        )
+                        .await?;
+                        let (head_lines, _, parse_errors) =
+                            RolloutRecorder::load_rollout_lines(child_path.as_path()).await?;
+                        assert_eq!(parse_errors, 0);
+                        for (index, line) in head_lines.iter().enumerate() {
+                            assert_eq!(line.ordinal, Some(u64::try_from(index)? + 1));
+                        }
+                        let ordinals = materialized
+                            .iter()
+                            .filter_map(|line| line.ordinal)
+                            .collect::<Vec<_>>();
+                        assert!(ordinals.windows(2).all(|pair| pair[0] < pair[1]));
+                        let hidden = predecessor.with_extension("unavailable");
+                        std::fs::rename(&predecessor, &hidden)?;
+                        let missing = codex_rollout::materialize_rollout_lines(
+                            codex_home.path(),
+                            child_path.as_path(),
+                        )
+                        .await;
+                        std::fs::rename(&hidden, &predecessor)?;
+                        assert!(
+                            missing.is_err(),
+                            "the child must actually depend on its predecessor"
+                        );
+                        // The synthetic rewrite changes every child ordinal and byte offset.
+                        // Invalidate its old projections so restart must rebuild them.
+                        clear_synthetic_child_projection(codex_home.path(), &id).await?;
+                    }
+                    let child_history =
+                        RolloutRecorder::get_rollout_history(child_path.as_path()).await?;
+                    let child_meta = child_history
+                        .get_rollout_items()
+                        .iter()
+                        .find_map(|item| match item {
+                            RolloutItem::SessionMeta(meta) if meta.meta.id.to_string() == id => {
+                                Some(&meta.meta)
+                            }
+                            _ => None,
+                        })
+                        .context("child session metadata")?;
+                    assert_eq!(
+                        child_meta.multi_agent_version,
+                        Some(codex_protocol::protocol::MultiAgentVersion::V2)
+                    );
+                    assert_eq!(
+                        child_meta.history_mode,
+                        codex_protocol::protocol::ThreadHistoryMode::Paginated
+                    );
+                    assert_eq!(child_meta.history_base.is_some(), rotated_child);
+                    if rotated_child {
+                        assert!(child_meta.forked_from_id.is_none());
+                    }
+                    assert_eq!(
+                        child_meta.runtime_workspace_roots.as_ref().map(Vec::len),
+                        Some(workspace_roots.len())
+                    );
+                    let parent_history =
+                        RolloutRecorder::get_rollout_history(parent_path.as_path()).await?;
+                    let parent_meta = parent_history
+                        .get_rollout_items()
+                        .iter()
+                        .find_map(|item| match item {
+                            RolloutItem::SessionMeta(meta)
+                                if meta.meta.id.to_string() == root.id =>
+                            {
+                                Some(&meta.meta)
+                            }
+                            _ => None,
+                        })
+                        .context("parent session metadata")?;
+                    assert_eq!(
+                        parent_meta.runtime_workspace_roots.as_ref().map(Vec::len),
+                        Some(1)
+                    );
+                }
                 if selection_order >= 4 {
                     saved_child_settings = Some((
                         child_path.clone(),
@@ -2013,6 +2336,15 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                 eprintln!(
                     "saved child worker: source={source}, startup_unavailable={unavailable}, implicit={implicit}, order={order:?}"
                 );
+                if distinct_parent_worker {
+                    assert!(!implicit);
+                    assert_eq!(order.len(), 39);
+                    assert!(order[1..].iter().all(|selection| {
+                        selection["config_source"] == "owner"
+                            && selection["startup_unavailable"] == true
+                    }));
+                    saved_child_order = Some(order.clone());
+                }
                 if selection_order == 21 {
                     anyhow::ensure!(
                         source == "thread" && !unavailable,
@@ -2083,6 +2415,34 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                     executor.take().expect("first executor"),
                 )
                 .await?;
+                if let Some(address) = parent_worker_address {
+                    let _ = parent_worker_stop
+                        .take()
+                        .expect("parent worker stop")
+                        .send(());
+                    let _ = timeout(
+                        DEFAULT_READ_TIMEOUT,
+                        parent_worker_executor
+                            .take()
+                            .expect("parent worker executor"),
+                    )
+                    .await?;
+                    let listener = TcpListener::bind(address).await?;
+                    let (next_stop, stopped) = oneshot::channel();
+                    parent_worker_stop = Some(next_stop);
+                    parent_worker_executor = Some(AbortOnDropHandle::new(tokio::spawn(
+                        serve_instruction_discovery_executor(
+                            listener,
+                            InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+                                source: remote_source.clone(),
+                                instructions: Arc::clone(&instructions),
+                                gate: None,
+                            },
+                            Arc::clone(&parent_worker_requests),
+                            stopped,
+                        ),
+                    )));
+                }
                 let listener = TcpListener::bind(worker_addr).await?;
                 let (next_stop, stopped) = oneshot::channel();
                 stop = Some(next_stop);
@@ -2117,8 +2477,23 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                     let _: serde_json::Value =
                         timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
                 }
+                if let Some(address) = parent_worker_address {
+                    let request = app
+                        .send_raw_request(
+                            "environment/add",
+                            Some(json!({"environmentId": PARENT_REMOTE_ID, "execServerUrl": format!("ws://{address}")})),
+                        )
+                        .await?;
+                    let _: serde_json::Value =
+                        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+                }
                 if many_workers {
-                    register_inert_restart_workers(&mut app, inert_addr).await?;
+                    register_inert_restart_workers(
+                        &mut app,
+                        inert_addr,
+                        if distinct_parent_worker { 36 } else { 37 },
+                    )
+                    .await?;
                 }
                 if selection_order == 4 {
                     let starts = requests.process_starts.load(Ordering::Relaxed);
@@ -2230,7 +2605,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                     .context("sixteen slow workers must start discovery")?;
                 }
                 if parent_after_restart {
-                    let command = json!({"cmd": "printf parent_ok", "environment_id": REMOTE_ID, "workdir": worker_workspace.to_string_lossy(), "login": false});
+                    let parent_worker = if distinct_parent_worker {
+                        PARENT_REMOTE_ID
+                    } else {
+                        REMOTE_ID
+                    };
+                    let command = json!({"cmd": "printf parent_ok", "environment_id": parent_worker, "workdir": worker_workspace.to_string_lossy(), "login": false});
                     let script = format!("text(await tools.exec_command({command}));");
                     let parent_id = root.id.clone();
                     responses::mount_sse_once_match(
@@ -2292,6 +2672,14 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                         retry.to_string().contains("parent_ok"),
                         "resumed parent did not execute: {retry}"
                     );
+                    if distinct_parent_worker {
+                        assert!(
+                            parent_worker_requests
+                                .process_starts
+                                .load(Ordering::Relaxed)
+                                > 0
+                        );
+                    }
                     let (source, unavailable, implicit, order) =
                         timeout(DEFAULT_READ_TIMEOUT, async {
                             loop {
@@ -2312,6 +2700,23 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                     eprintln!(
                         "saved parent after restart: source={source}, startup_unavailable={unavailable}, implicit={implicit}, order={order:?}"
                     );
+                    if distinct_parent_worker {
+                        assert!(implicit);
+                        assert_eq!(order.len(), 39);
+                        assert!(order[1..].iter().all(|selection| {
+                            selection["config_source"] == "thread"
+                                && selection["startup_unavailable"] != true
+                        }));
+                        for (parent, child) in order.iter().zip(
+                            saved_child_order
+                                .as_ref()
+                                .context("saved child selections")?,
+                        ) {
+                            for key in ["environment_id", "cwd", "workspace_roots"] {
+                                assert_eq!(parent[key], child[key], "selected {key}");
+                            }
+                        }
+                    }
                     if named_resume_workspace {
                         let parent_settings = saved_restart_settings(parent_path.as_path()).await?;
                         let child_settings = &saved_child_settings
@@ -2342,7 +2747,13 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                                 .map(|profile| profile.id.as_str()),
                             Some(":workspace")
                         );
-                        assert_eq!(child_settings.active_permission_profile, None);
+                        assert_eq!(
+                            child_settings
+                                .active_permission_profile
+                                .as_ref()
+                                .map(|profile| profile.id.as_str()),
+                            named_start_workspace.then_some(":workspace")
+                        );
                     }
                 }
             } else if residency {
@@ -2571,6 +2982,20 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
         .send(())
         .expect("executor active");
     timeout(DEFAULT_READ_TIMEOUT, executor.take().expect("executor")).await???;
+    if distinct_parent_worker {
+        parent_worker_stop
+            .take()
+            .expect("parent worker stop")
+            .send(())
+            .expect("parent worker active");
+        timeout(
+            DEFAULT_READ_TIMEOUT,
+            parent_worker_executor
+                .take()
+                .expect("parent worker executor"),
+        )
+        .await???;
+    }
     if let Some((path, before)) = saved_child_settings {
         let status = timeout(BOUNDED_RESUME_TIMEOUT, app.shutdown_gracefully()).await??;
         anyhow::ensure!(
@@ -5443,6 +5868,7 @@ struct InstructionDiscoveryRequests {
     instruction_contents: std::sync::Mutex<Vec<String>>,
     process_starts: AtomicUsize,
     process_commands: std::sync::Mutex<Vec<String>>,
+    process_requests: std::sync::Mutex<Vec<serde_json::Value>>,
     allow_repeated_instruction_reads: AtomicBool,
 }
 
@@ -5584,6 +6010,11 @@ async fn serve_instruction_discovery_executor(
                     );
                 }
                 requests.process_starts.fetch_add(1, Ordering::Relaxed);
+                requests
+                    .process_requests
+                    .lock()
+                    .unwrap()
+                    .push(request["params"].clone());
                 let command = request["params"]["argv"].to_string();
                 requests
                     .process_commands

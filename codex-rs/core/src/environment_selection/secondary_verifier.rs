@@ -5,6 +5,7 @@ use super::Config;
 use super::Duration;
 use super::Environment;
 use super::EnvironmentConfigOrigin;
+use super::EnvironmentConfigState;
 use super::EnvironmentManager;
 use super::InitialDefaultSecondary;
 use super::InitialSecondaryRegistration;
@@ -189,6 +190,14 @@ impl InitialDefaultSecondary {
         selection: &TurnEnvironmentSelection,
     ) -> Option<(TurnEnvironment, CancellationToken)> {
         let background = self.background.as_ref()?;
+        let mut execution_selection = selection.clone();
+        if let Some(profile) = &self.worker_permission_profile {
+            let EnvironmentConfigState::Ready(config) = &mut execution_selection.config else {
+                return None;
+            };
+            config.permission_profile = profile.clone();
+        }
+        let selection = &execution_selection;
         let mut pending = background
             .pending
             .lock()
