@@ -862,6 +862,19 @@ async fn native_rotation_retains_certified_lineage_until_source_changes() {
             .unwrap()
     );
 
+    // A rebuilt index can outlive the size of its mutable rollout at rebuild time.
+    append_turn(&store, thread_id, "between", "between-item", "between").await;
+    store
+        .flush_thread(thread_id)
+        .await
+        .expect("flush before rotation");
+    assert!(
+        store
+            .has_current_history_certificate(thread_id)
+            .await
+            .unwrap(),
+        "append after rebuild must retain the certificate"
+    );
     let frozen = store
         .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::rotate(Vec::new()))
         .await
