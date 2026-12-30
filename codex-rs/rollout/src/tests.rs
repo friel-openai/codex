@@ -2711,13 +2711,20 @@ async fn assert_filesystem_listing_pages(
                 .collect::<Vec<_>>(),
             "first page for {layout:?}, {sort_key:?}",
         );
-        let cursor = first.next_cursor.expect("third matching thread exists");
+        let token = serde_json::to_value(first.next_cursor.expect("third matching thread exists"))?;
         if sort_key == ThreadSortKey::RecencyAt {
-            assert!(
-                !serde_json::to_string(&cursor)?.contains('|'),
-                "filesystem recency cursors retain their timestamp-only representation",
+            let timestamp = first.items[1]
+                .recency_at
+                .as_deref()
+                .expect("recency timestamp");
+            let id = Uuid::from_u128(expected[1]);
+            assert_eq!(
+                token,
+                serde_json::Value::String(format!("{timestamp}|{id}")),
+                "recency cursors need the last row's ID to resume within a timestamp tie",
             );
         }
+        let cursor: Cursor = serde_json::from_value(token)?;
 
         let second = get_threads_in_root(
             root.to_path_buf(),
