@@ -1017,6 +1017,7 @@ WHERE thread_id = ?
         .unwrap_or(None);
     }
 
+    let mut pending = Vec::new();
     for projection in projections {
         match projection {
             RolloutProjectionStep::Line(projection) => {
@@ -1039,18 +1040,19 @@ WHERE thread_id = ?
                 items_changed |= !projection.changes.changed_items.is_empty();
                 apply_change_set(
                     &mut transaction,
+                    &mut pending,
                     thread_id.as_str(),
                     ordinal,
                     line_start,
                     line_end,
-                    projection.fallback_created_at_ms,
-                    &projection.changes,
+                    &projection,
                 )
                 .await?;
                 if verified && !projection.changes.is_empty() {
                     changed.push((ordinal, projection.changes));
                 }
                 if let Some(item) = projection.realtime_item {
+                    flush_items(&mut transaction, &thread_id, &mut pending).await?;
                     let item_json = serde_json::to_string(&item).map_err(thread_history_error)?;
                     sqlx::query(
                         r#"
@@ -1116,6 +1118,8 @@ ON CONFLICT(thread_id, item_id) DO NOTHING
             }
         }
     }
+
+    flush_items(&mut transaction, &thread_id, &mut pending).await?;
 
     // Compare with the committed offset, not the negative marker installed by
     // the integrity triggers while this transaction updated the turn rows.
@@ -1251,21 +1255,45 @@ pub(super) async fn delete_threads(
     Ok(())
 }
 
+/// An ordered item upsert waiting for the next turn or summary boundary.
+struct PendingItem {
+    turn_id: String,
+    item_id: String,
+    ordinal: i64,
+    created_at_ms: i64,
+    started_at_ms: Option<i64>,
+    completed_at_ms: Option<i64>,
+    json: String,
+    summary: ItemSummary,
+}
+
+/// The summary effect at the time of the event, before any duplicate replaces its payload.
+#[derive(PartialEq, Eq)]
+enum ItemSummary {
+    User,
+    DeliveredPrompt,
+    FinalAnswer,
+    None,
+}
+
 async fn apply_change_set(
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    pending: &mut Vec<PendingItem>,
     thread_id: &str,
     rollout_ordinal: i64,
     rollout_byte_offset: i64,
     rollout_end_byte_offset: i64,
-    fallback_created_at_ms: Option<i64>,
-    changes: &ThreadHistoryChangeSet,
+    projection: &ProjectedRolloutLine,
 ) -> ThreadStoreResult<()> {
     let ThreadHistoryChangeSet {
         changed_turns,
         changed_items,
         removed_turn_ids,
-    } = changes;
+    } = &projection.changes;
 
+    if !removed_turn_ids.is_empty() || !changed_turns.is_empty() {
+        flush_items(transaction, thread_id, pending).await?;
+    }
     for turn_id in removed_turn_ids {
         sqlx::query("DELETE FROM thread_items WHERE thread_id = ? AND turn_id = ?")
             .bind(thread_id)
@@ -1423,116 +1451,28 @@ WHERE thread_id = ?
         let item = &change.item;
         let created_at_ms =
             item.started_at_ms
-                .or(fallback_created_at_ms)
+                .or(projection.fallback_created_at_ms)
                 .ok_or_else(|| ThreadStoreError::Internal {
                     message: format!(
                         "thread history projection for {thread_id} is missing an item creation timestamp"
                     ),
                 })?;
-        let item_id = item.id().to_string();
-        let item_json = serde_json::to_string(&item.payload).map_err(thread_history_error)?;
-        // Completed items are immutable: local producers emit ItemCompleted exactly once per
-        // item. Tolerate an unexpected duplicate defensively so it cannot poison materialization,
-        // preserving the original creation ordinal and timestamp while updating its snapshot.
-        sqlx::query(
-            r#"
-INSERT INTO thread_items (
-    thread_id,
-    turn_id,
-    item_id,
-    rollout_ordinal,
-    updated_at_ordinal,
-    created_at_ms,
-    started_at_ms,
-    completed_at_ms,
-    item_type,
-    item_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, json_extract(?, '$.type'), ?)
-ON CONFLICT(thread_id, turn_id, item_id) DO UPDATE SET
-    updated_at_ordinal = excluded.updated_at_ordinal,
-    started_at_ms = COALESCE(thread_items.started_at_ms, excluded.started_at_ms),
-    completed_at_ms = COALESCE(thread_items.completed_at_ms, excluded.completed_at_ms),
-    item_type = excluded.item_type,
-    item_json = excluded.item_json
-            "#,
-        )
-        .bind(thread_id)
-        .bind(change.turn_id.as_str())
-        .bind(item_id.as_str())
-        .bind(rollout_ordinal)
-        .bind(rollout_ordinal)
-        .bind(created_at_ms)
-        .bind(item.started_at_ms)
-        .bind(item.completed_at_ms)
-        .bind(item_json.as_str())
-        .bind(item_json)
-        .execute(&mut **transaction)
-        .await
-        .map_err(thread_history_error)?;
-
-        // The historical first_user_item_id column points at the opening prompt.
-        // Only pre-turn compaction can precede a delivered prompt.
-        match &item.payload {
-            ThreadItemPayload::UserMessage { .. }
-            | ThreadItemPayload::FunctionCallOutput { .. } => {
-                let user = matches!(item.payload, ThreadItemPayload::UserMessage { .. });
-                if !user && !TurnItemsView::is_delivered_prompt(&item.payload) {
-                    continue;
-                }
-                sqlx::query(
-                    r#"
-UPDATE thread_turns
-SET first_user_item_id = ?1
-WHERE thread_id = ?2
-  AND turn_id = ?3
-  AND first_user_item_id IS NULL
-  AND (
-    (rollout_end_ordinal IS NULL AND status = 'inProgress')
-    OR (rollout_end_ordinal = rollout_ordinal AND status = 'completed')
-  )
-  AND (?4 OR NOT EXISTS (
-    SELECT 1 FROM thread_items
-    WHERE thread_id = ?2 AND turn_id = ?3 AND rollout_ordinal < ?5
-      AND item_type <> 'contextCompaction'
-  ))
-                    "#,
-                )
-                .bind(item_id.as_str())
-                .bind(thread_id)
-                .bind(change.turn_id.as_str())
-                .bind(user)
-                .bind(rollout_ordinal)
-                .execute(&mut **transaction)
-                .await
-                .map_err(thread_history_error)?;
+        let summary = match &item.payload {
+            ThreadItemPayload::UserMessage { .. } => ItemSummary::User,
+            ThreadItemPayload::FunctionCallOutput { .. }
+                if TurnItemsView::is_delivered_prompt(&item.payload) =>
+            {
+                ItemSummary::DeliveredPrompt
             }
             ThreadItemPayload::AgentMessage {
                 phase: Some(MessagePhase::FinalAnswer),
                 ..
-            } => {
-                sqlx::query(
-                    r#"
-UPDATE thread_turns
-SET final_agent_item_id = ?
-WHERE thread_id = ?
-  AND turn_id = ?
-  AND (
-    (rollout_end_ordinal IS NULL AND status = 'inProgress')
-    OR (rollout_end_ordinal = rollout_ordinal AND status = 'completed')
-  )
-                    "#,
-                )
-                .bind(item_id.as_str())
-                .bind(thread_id)
-                .bind(change.turn_id.as_str())
-                .execute(&mut **transaction)
-                .await
-                .map_err(thread_history_error)?;
-            }
+            } => ItemSummary::FinalAnswer,
             ThreadItemPayload::AgentMessage {
                 phase: Some(MessagePhase::Commentary | MessagePhase::PartialAnswer) | None,
                 ..
             }
+            | ThreadItemPayload::FunctionCallOutput { .. }
             | ThreadItemPayload::HookPrompt { .. }
             | ThreadItemPayload::InterAgentCommunication { .. }
             | ThreadItemPayload::RawResponseItem { .. }
@@ -1550,9 +1490,138 @@ WHERE thread_id = ?
             | ThreadItemPayload::ImageGeneration(_)
             | ThreadItemPayload::EnteredReviewMode { .. }
             | ThreadItemPayload::ExitedReviewMode { .. }
-            | ThreadItemPayload::ContextCompaction { .. } => {}
+            | ThreadItemPayload::ContextCompaction { .. } => ItemSummary::None,
+        };
+        // A delivered prompt queries the earlier item types. A later duplicate
+        // can change those types, so evaluate it on its own at its ordinal.
+        let delivered = summary == ItemSummary::DeliveredPrompt;
+        if delivered
+            || pending
+                .first()
+                .is_some_and(|row| row.turn_id != change.turn_id)
+        {
+            flush_items(transaction, thread_id, pending).await?;
+        }
+        pending.push(PendingItem {
+            turn_id: change.turn_id.clone(),
+            item_id: item.id().to_string(),
+            ordinal: rollout_ordinal,
+            created_at_ms,
+            started_at_ms: item.started_at_ms,
+            completed_at_ms: item.completed_at_ms,
+            json: serde_json::to_string(&item.payload).map_err(thread_history_error)?,
+            summary,
+        });
+        // Ten bindings per row fit below even SQLite's older 999-variable limit.
+        if delivered || pending.len() == 64 {
+            flush_items(transaction, thread_id, pending).await?;
         }
     }
+    Ok(())
+}
+
+async fn flush_items(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    thread_id: &str,
+    pending: &mut Vec<PendingItem>,
+) -> ThreadStoreResult<()> {
+    let Some(first) = pending.first() else {
+        return Ok(());
+    };
+    // Keep duplicates in order: the first ordinal and creation time survive,
+    // but each timestamp independently takes its first non-NULL value.
+    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "INSERT INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, started_at_ms, completed_at_ms, item_json, item_type) ",
+    );
+    query.push_values(pending.iter(), |mut row, item| {
+        row.push_bind(thread_id)
+            .push_bind(&item.turn_id)
+            .push_bind(&item.item_id)
+            .push_bind(item.ordinal)
+            .push_bind(item.ordinal)
+            .push_bind(item.created_at_ms)
+            .push_bind(item.started_at_ms)
+            .push_bind(item.completed_at_ms)
+            .push_bind(&item.json)
+            .push("json_extract(")
+            .push_bind_unseparated(&item.json)
+            .push_unseparated(", '$.type')");
+    });
+    query
+        .push(
+            r#"
+ON CONFLICT(thread_id, turn_id, item_id) DO UPDATE SET
+    updated_at_ordinal = excluded.updated_at_ordinal,
+    started_at_ms = COALESCE(thread_items.started_at_ms, excluded.started_at_ms),
+    completed_at_ms = COALESCE(thread_items.completed_at_ms, excluded.completed_at_ms),
+    item_type = excluded.item_type,
+    item_json = excluded.item_json
+            "#,
+        )
+        .build()
+        .execute(&mut **transaction)
+        .await
+        .map_err(thread_history_error)?;
+
+    // No lifecycle change or other turn intervenes. The first user fills
+    // an empty pointer and only the last final answer remains visible.
+    if let Some(prompt) = pending.iter().find(|row| {
+        matches!(
+            row.summary,
+            ItemSummary::User | ItemSummary::DeliveredPrompt
+        )
+    }) {
+        sqlx::query(
+            r#"
+UPDATE thread_turns
+SET first_user_item_id = ?1
+WHERE thread_id = ?2
+  AND turn_id = ?3
+  AND first_user_item_id IS NULL
+  AND (
+    (rollout_end_ordinal IS NULL AND status = 'inProgress')
+    OR (rollout_end_ordinal = rollout_ordinal AND status = 'completed')
+  )
+  AND (?4 OR NOT EXISTS (
+    SELECT 1 FROM thread_items
+    WHERE thread_id = ?2 AND turn_id = ?3 AND rollout_ordinal < ?5
+      AND item_type <> 'contextCompaction'
+  ))
+            "#,
+        )
+        .bind(&prompt.item_id)
+        .bind(thread_id)
+        .bind(&first.turn_id)
+        .bind(prompt.summary == ItemSummary::User)
+        .bind(prompt.ordinal)
+        .execute(&mut **transaction)
+        .await
+        .map_err(thread_history_error)?;
+    }
+    if let Some(answer) = pending
+        .iter()
+        .rfind(|row| row.summary == ItemSummary::FinalAnswer)
+    {
+        sqlx::query(
+            r#"
+UPDATE thread_turns
+SET final_agent_item_id = ?
+WHERE thread_id = ?
+  AND turn_id = ?
+  AND (
+    (rollout_end_ordinal IS NULL AND status = 'inProgress')
+    OR (rollout_end_ordinal = rollout_ordinal AND status = 'completed')
+  )
+            "#,
+        )
+        .bind(&answer.item_id)
+        .bind(thread_id)
+        .bind(&first.turn_id)
+        .execute(&mut **transaction)
+        .await
+        .map_err(thread_history_error)?;
+    }
+    pending.clear();
     Ok(())
 }
 
