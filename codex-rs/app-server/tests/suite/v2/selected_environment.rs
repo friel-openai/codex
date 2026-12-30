@@ -1334,7 +1334,7 @@ async fn later_turn_denies_stdin_for_terminal_in_quarantined_default_secondary()
     assert_ne!(success, Some(true));
     assert_eq!(
         output.as_deref(),
-        Some("The terminal's environment `quarantined` is unavailable for this turn."),
+        Some("Selected environment `quarantined` is unavailable."),
     );
     let (output, success) = requests[4]
         .function_call_output_content_and_success(LOCAL_CALL)
