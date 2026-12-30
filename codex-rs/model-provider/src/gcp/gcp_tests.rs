@@ -248,6 +248,7 @@ async fn bundled_vertex_models_filter_catalog_and_normalize_capabilities() {
     let manager = provider.models_manager(
         PathBuf::from("unused-codex-home"),
         /*config_model_catalog*/ None,
+        /*custom_models*/ HashMap::new(),
     );
     let bundled_models = codex_models_manager::bundled_models_response()
         .expect("bundled model catalog should deserialize")
@@ -270,9 +271,12 @@ async fn bundled_vertex_models_filter_catalog_and_normalize_capabilities() {
             .clone()
     })
     .collect();
-    let configured = provider.models_manager_without_cache(Some(ModelsResponse {
-        models: expected.clone(),
-    }));
+    let configured = provider.models_manager_without_cache(
+        Some(ModelsResponse {
+            models: expected.clone(),
+        }),
+        HashMap::new(),
+    );
     for model in &mut expected {
         model.apply_patch_tool_type = None;
         model.additional_speed_tiers.clear();
@@ -342,11 +346,61 @@ async fn custom_vertex_slugs_preserve_tool_mode_response_format_and_custom_tiers
         expected_model.apply_patch_tool_type = None;
         expected_model.additional_speed_tiers = vec![custom_tier.id.clone()];
         expected_model.service_tiers = vec![custom_tier];
-        let manager = provider.models_manager_without_cache(Some(ModelsResponse {
+        let catalog = ModelsResponse {
             models: vec![configured_model],
-        }));
+        };
+        let manager =
+            provider.models_manager_without_cache(Some(catalog.clone()), Default::default());
 
-        assert_eq!(manager.get_remote_models().await, vec![expected_model]);
+        assert_eq!(
+            manager.get_remote_models().await,
+            vec![expected_model.clone()]
+        );
+        let aliases = HashMap::from([(
+            "vertex-local".to_string(),
+            CustomModelConfig {
+                model: expected_model.slug.clone(),
+                model_context_window: None,
+                model_auto_compact_token_limit: None,
+            },
+        )]);
+        let home = tempfile::tempdir().unwrap();
+        let cache = Arc::new(crate::test_support::UnusedModelsCache);
+        for manager in [
+            provider.models_manager(home.path().into(), Some(catalog.clone()), aliases.clone()),
+            provider.models_manager_with_cache(Some(catalog), cache, aliases.clone()),
+        ] {
+            assert_eq!(
+                manager.get_remote_models().await,
+                vec![expected_model.clone()]
+            );
+            assert_eq!(manager.custom_models(), &aliases);
+            let sourced_catalog = manager
+                .model_catalog_with_origins(
+                    codex_models_manager::manager::RefreshStrategy::InMemory,
+                    codex_http_client::HttpClientFactory::new(
+                        codex_http_client::OutboundProxyPolicy::ReqwestDefault,
+                    ),
+                )
+                .await;
+            assert_eq!(sourced_catalog.len(), 1);
+            assert_eq!(
+                sourced_catalog[0].origin,
+                codex_models_manager::ModelOrigin::ExplicitConfig
+            );
+            let alias = manager
+                .get_model_info("vertex-local", &ModelsManagerConfig::default())
+                .await;
+            assert_eq!(alias.request_model.as_deref(), Some(expected_model.slug.as_str()));
+            assert_eq!(alias.tool_mode, Some(tool_mode));
+            assert_eq!(alias.use_responses_lite, use_responses_lite);
+            assert_eq!(alias.apply_patch_tool_type, None);
+            assert_eq!(
+                alias.origin,
+                codex_models_manager::ModelOrigin::ExplicitConfig
+            );
+        }
+        assert!(!home.path().join("models_cache.json").exists());
     }
 }
 
@@ -359,6 +413,7 @@ async fn unknown_vertex_models_use_static_catalog_fallback() {
     let manager = provider.models_manager(
         PathBuf::from("unused-codex-home"),
         Some(ModelsResponse::default()),
+        /*custom_models*/ HashMap::new(),
     );
 
     let model = manager
