@@ -1,0 +1,9 @@
+Stop supervisor retries for rejected models and group unread errors
+
+Persist the hold only for the active goal that started the helper. Keep
+transient failures on their existing retry schedule. A user turn or an
+explicit goal resume can retry after the model changes.
+
+Compare incoming supervisor failures with unread server notifications
+inside the inbox transaction. Keep user messages, different reports and
+acknowledged IDs independent.

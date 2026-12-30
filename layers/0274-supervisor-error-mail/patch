@@ -1,0 +1,824 @@
+diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
+index 7428fb96934eed6b7fc4aa4d8b31af9bca42d4b8..bbaff9846798dd58dacfe579c0b042b7951b114d 100644
+--- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
++++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
+@@ -4962,8 +4962,8 @@ async fn scheduler_materialized_thread_unloads_and_retries_after_supervisor_fail
+         vec![
+             responses::sse_failed(
+                 "supervisor-failure-1",
+-                "model_not_found",
+-                "saved model unavailable",
++                "server_error",
++                "temporary provider error",
+             ),
+             responses::sse_failed(
+                 "supervisor-failure-2",
+@@ -5059,14 +5059,43 @@ async fn scheduler_materialized_thread_unloads_and_retries_after_supervisor_fail
+             Some(Utc::now().timestamp_millis() - 1),
+         )
+         .await?;
+-    let _second = TestAppServer::builder()
++    let second = TestAppServer::builder()
+         .with_codex_home(codex_home.path())
+         .without_managed_config()
+         .build()
+         .await?;
+     wait_for_responses_request_count(&server, /*expected_count*/ 2).await?;
+-    tokio::time::sleep(Duration::from_millis(100)).await;
++    timeout(DEFAULT_READ_TIMEOUT, async {
++        loop {
++            let deadline = state_db
++                .thread_goals()
++                .get_thread_goal_supervisor_snoozed_until_ms(thread_id, &goal.goal_id)
++                .await?;
++            if deadline == Some(i64::MAX) {
++                return Ok::<(), anyhow::Error>(());
++            }
++            tokio::time::sleep(Duration::from_millis(25)).await;
++        }
++    })
++    .await??;
++    drop(second);
++
++    // The second helper hit a permanent model rejection. Restart must not
++    // turn that rejection into a new scheduled activation.
++    let _third = TestAppServer::builder()
++        .with_codex_home(codex_home.path())
++        .without_managed_config()
++        .build_initialized()
++        .await?;
++    tokio::time::sleep(Duration::from_millis(500)).await;
+     wait_for_responses_request_count(&server, /*expected_count*/ 2).await?;
++    assert_eq!(
++        state_db
++            .thread_goals()
++            .get_thread_goal_supervisor_snoozed_until_ms(thread_id, &goal.goal_id)
++            .await?,
++        Some(i64::MAX)
++    );
+
+     Ok(())
+ }
+diff --git a/codex-rs/core/src/agent/control/completion.rs b/codex-rs/core/src/agent/control/completion.rs
+index 2d7fbea0304e9ee03116e8ea8db6712a44454b8a..86607a3010d2eb7b6bcc668bd95f33be8df7cde2 100644
+--- a/codex-rs/core/src/agent/control/completion.rs
++++ b/codex-rs/core/src/agent/control/completion.rs
+@@ -141,10 +141,31 @@ impl LocalAgentControl {
+             "{parent_thread_id}:{}:{}",
+             outcome.thread_id, outcome.turn_id
+         );
+-        communication.id = Some(ResponseItemId::with_suffix(
+-            "amsg_result",
+-            &blake3::hash(key.as_bytes()).to_hex()[..40],
+-        ));
++        let result = blake3::hash(key.as_bytes()).to_hex();
++        communication.id = Some(
++            if let AgentStatus::Errored(reason) = &status
++                && crate::goal_supervisor::is_goal_supervisor_helper_source(&outcome.source)
++                && let Ok(state) = self.upgrade()
++                && let Some(db) = state.state_db().await
++                && let Ok(Some(goal)) = db.thread_goals().get_thread_goal(parent_thread_id).await
++            {
++                // Each retry has a different helper and turn. Keep a unique ID
++                // while grouping only identical errors for the same goal and owner.
++                // The rendered notification can truncate different errors to the same text.
++                let mut group = blake3::Hasher::new();
++                group.update(self.session_id().to_string().as_bytes());
++                group.update(goal.goal_id.as_bytes());
++                group.update(blake3::hash(reason.as_bytes()).as_bytes());
++                group.update(communication.content.as_bytes());
++                let digest = group.finalize().to_hex();
++                ResponseItemId::with_suffix(
++                    "amsg_status",
++                    format!("{}_{}", &digest[..24], &result[..24]),
++                )
++            } else {
++                ResponseItemId::with_suffix("amsg_result", &result[..40])
++            },
++        );
+         let mut context =
+             AgentCommunicationContext::new(AgentCommunicationKind::Result, outcome.thread_id);
+         context.predecessor = Some(SamplingPredecessor(completed_response_id));
+diff --git a/codex-rs/core/src/agent/control/legacy.rs b/codex-rs/core/src/agent/control/legacy.rs
+index 5ac8a3870c824f98b3adc60fa1ba182462d4c6d7..37ab905a33a1131c33b1ecab5e0c24742d37eb15 100644
+--- a/codex-rs/core/src/agent/control/legacy.rs
++++ b/codex-rs/core/src/agent/control/legacy.rs
+@@ -165,6 +165,21 @@ impl LocalAgentControl {
+         self.runtime.mailboxes.remove(agent_id);
+     }
+
++    pub(crate) async fn supervisor_model_rejected(&self, agent_id: ThreadId) -> bool {
++        let Ok(state) = self.upgrade() else {
++            return false;
++        };
++        let Ok(thread) = state.get_thread(agent_id).await else {
++            return false;
++        };
++        thread.session.session_id() == self.session_id()
++            && thread
++                .session
++                .goal_supervisor_runtime
++                .model_rejected
++                .load(std::sync::atomic::Ordering::Acquire)
++    }
++
+     pub(crate) async fn finish_internal_helper_thread(
+         &self,
+         agent_id: ThreadId,
+diff --git a/codex-rs/core/src/agent/control_retry_restoration_tests.rs b/codex-rs/core/src/agent/control_retry_restoration_tests.rs
+index eb1c8f4d7a81afc6c0e4a819cbb7b62823edd206..3b101f45db3906d6c98fb25f33c56f4e87e88e37 100644
+--- a/codex-rs/core/src/agent/control_retry_restoration_tests.rs
++++ b/codex-rs/core/src/agent/control_retry_restoration_tests.rs
+@@ -16,12 +16,12 @@ async fn goal_resume_clears_supervisor_failure_backoff_inner() -> anyhow::Result
+         vec![
+             sse_failed(
+                 "supervisor-failure-1",
+-                "model_not_found",
++                "server_error",
+                 "saved model unavailable",
+             ),
+             sse_failed(
+                 "supervisor-failure-2",
+-                "model_not_found",
++                "server_error",
+                 "saved model unavailable",
+             ),
+         ],
+@@ -150,7 +150,7 @@ async fn goal_resume_replaces_a_terminal_owned_supervisor_without_backoff_inner(
+             .set_delay(Duration::from_millis(250)),
+             sse_response(sse_failed(
+                 "supervisor-replacement-failure",
+-                "model_not_found",
++                "server_error",
+                 "saved model unavailable",
+             )),
+         ],
+diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
+index 8f6b3c433c77eb148d1a9e7c72724427762c2418..b9c3ab613e62d07065fe639078c36b324d54bbe8 100644
+--- a/codex-rs/core/src/agent/control_tests.rs
++++ b/codex-rs/core/src/agent/control_tests.rs
+@@ -12227,6 +12227,16 @@ async fn tree_shutdown_cancels_goal_supervisor_without_failure_retry_inner() ->
+     Ok(())
+ }
+
++#[test]
++fn rejected_supervisor_model_waits_for_manual_resume() -> anyhow::Result<()> {
++    run_goal_supervisor_test(
++        "rejected_supervisor_model_waits_for_manual_resume",
++        failed_goal_supervisor_waits_for_one_persisted_retry_inner(
++            SupervisorFailurePhase::RejectedModel,
++        ),
++    )
++}
++
+ #[test]
+ fn failed_goal_supervisor_waits_for_one_persisted_retry() -> anyhow::Result<()> {
+     for phase in [
+@@ -12246,6 +12256,7 @@ fn failed_goal_supervisor_waits_for_one_persisted_retry() -> anyhow::Result<()>
+ enum SupervisorFailurePhase {
+     Startup,
+     Running,
++    RejectedModel,
+ }
+
+ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
+@@ -12255,7 +12266,9 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
+         SupervisorFailurePhase::Startup => {
+             (0, 1, "agent path `/root/goal_supervisor` already exists")
+         }
+-        SupervisorFailurePhase::Running => (1, 2, "saved model unavailable"),
++        SupervisorFailurePhase::Running | SupervisorFailurePhase::RejectedModel => {
++            (1, 2, "saved model unavailable")
++        }
+     };
+     let server = start_mock_server().await;
+     let request_log = mount_sse_sequence(
+@@ -12264,7 +12277,11 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
+             .map(|index| {
+                 sse_failed(
+                     &format!("supervisor-failure-{index}"),
+-                    "model_not_found",
++                    if matches!(phase, SupervisorFailurePhase::RejectedModel) {
++                        "model_not_found"
++                    } else {
++                        "server_error"
++                    },
+                     "saved model unavailable",
+                 )
+             })
+@@ -12329,7 +12346,7 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
+                 });
+             Some(agent_id)
+         }
+-        SupervisorFailurePhase::Running => None,
++        SupervisorFailurePhase::Running | SupervisorFailurePhase::RejectedModel => None,
+     };
+     let start_result = crate::goal_supervisor::maybe_start_supervisor_checkin(
+         &parent_thread.session,
+@@ -12344,7 +12361,7 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
+                 .to_string()
+                 .contains(expected_failure)
+         ),
+-        SupervisorFailurePhase::Running => start_result?,
++        SupervisorFailurePhase::Running | SupervisorFailurePhase::RejectedModel => start_result?,
+     }
+     if let Some(agent_id) = blocking_agent_id {
+         parent_control
+@@ -12369,6 +12386,65 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
+     })
+     .await??;
+     assert_eq!(request_log.requests().len(), initial_requests);
++    if matches!(phase, SupervisorFailurePhase::RejectedModel) {
++        assert_eq!(first_deadline_ms, i64::MAX);
++        for _ in 0..3 {
++            crate::goal_supervisor::maybe_start_supervisor_checkin(
++                &parent_thread.session,
++                &goal_id,
++                &goal,
++            )
++            .await?;
++        }
++        assert_eq!(request_log.requests().len(), 1);
++        assert_eq!(
++            crate::goal_supervisor::scheduled_supervisor_wakeup_generation_for_test(
++                &parent_thread.session,
++            )
++            .await,
++            None
++        );
++        assert_eq!(
++            state_db
++                .thread_goals()
++                .get_thread_goal(parent_thread_id)
++                .await?
++                .unwrap()
++                .status,
++            codex_state::ThreadGoalStatus::Active
++        );
++        parent_thread
++            .maybe_start_goal_supervisor_checkin_after_goal_resume(&goal_id, &goal)
++            .await?;
++        timeout(Duration::from_secs(5), async {
++            loop {
++                if request_log.requests().len() == 2
++                    && harness.manager.list_thread_ids().await == vec![parent_thread_id]
++                    && state_db
++                        .thread_goals()
++                        .get_thread_goal_supervisor_snoozed_until_ms(parent_thread_id, &goal_id)
++                        .await
++                        .unwrap()
++                        == Some(i64::MAX)
++                {
++                    break;
++                }
++                sleep(Duration::from_millis(10)).await;
++            }
++        })
++        .await?;
++        let mail = state_db
++            .thread_queue()
++            .pending_native_mail(parent_thread_id)
++            .await?;
++        assert_eq!(
++            mail.len(),
++            1,
++            "two failed helpers should leave one unread error"
++        );
++        assert!(mail[0].2.contains(expected_failure));
++        return Ok(());
++    }
+     assert_eq!(
+         crate::goal_supervisor::supervisor_failure_count_for_test(&parent_thread.session).await,
+         1
+diff --git a/codex-rs/core/src/goal_supervisor.rs b/codex-rs/core/src/goal_supervisor.rs
+index 66cd79ee5327aa18aacddae32a84cbb4f10af41b..f410640b0eedcc1a97e0ce5d8b4eb42252d177b7 100644
+--- a/codex-rs/core/src/goal_supervisor.rs
++++ b/codex-rs/core/src/goal_supervisor.rs
+@@ -27,6 +27,7 @@ use std::future::Future;
+ use std::pin::Pin;
+ use std::sync::Arc;
+ use std::sync::Mutex as StdMutex;
++use std::sync::atomic::AtomicBool;
+ use std::sync::atomic::AtomicU64;
+ use std::sync::atomic::Ordering;
+ use std::time::Duration;
+@@ -40,8 +41,13 @@ const MAX_SUPERVISOR_SNOOZE_REASON_CHARS: usize = 120;
+ const INITIAL_SUPERVISOR_FAILURE_RETRY_SECONDS: u64 = 60;
+ const MAX_SUPERVISOR_FAILURE_RETRY_SECONDS: u64 = 60 * 60;
+ const SUPERVISOR_FAILURE_JITTER_DIVISOR: u64 = 5;
++// Older schedulers also honor this deadline after restart. A user turn or
++// explicit goal resume clears it without changing the active goal's status.
++const WAIT_FOR_MODEL_SELECTION: i64 = i64::MAX;
+
+ pub(crate) struct GoalSupervisorRuntimeState {
++    /// Set on the ephemeral helper before publishing its terminal status.
++    pub(crate) model_rejected: AtomicBool,
+     transition_lock: Arc<Mutex<()>>,
+     idle_shutdown: StdMutex<IdleShutdownState>,
+     active_helper_id: Mutex<Option<ThreadId>>,
+@@ -58,6 +64,7 @@ pub(crate) struct GoalSupervisorRuntimeState {
+ impl GoalSupervisorRuntimeState {
+     pub(crate) fn new() -> Self {
+         Self {
++            model_rejected: AtomicBool::new(false),
+             transition_lock: Arc::new(Mutex::new(())),
+             idle_shutdown: StdMutex::new(IdleShutdownState::default()),
+             active_helper_id: Mutex::new(None),
+@@ -431,6 +438,9 @@ async fn maybe_start_supervisor_checkin_locked(
+         return Ok(());
+     }
+     if let Some(delay) = persisted_snooze_delay(session, goal_id).await? {
++        if delay == Duration::MAX {
++            return Ok(());
++        }
+         let wake = SupervisorWakeDeadline {
+             goal_id: goal_id.to_string(),
+             deadline: Instant::now() + delay,
+@@ -445,7 +455,8 @@ async fn maybe_start_supervisor_checkin_locked(
+     let helper_id = match spawn_supervisor_helper(session, goal).await {
+         Ok(helper_id) => helper_id,
+         Err(err) => {
+-            schedule_supervisor_failure_retry_locked(session, goal_id, &err.to_string()).await;
++            schedule_supervisor_failure_retry_locked(session, goal_id, &err.to_string(), false)
++                .await;
+             return Err(err);
+         }
+     };
+@@ -674,11 +685,19 @@ async fn defer_failed_supervisor_helper_locked(
+         return finish_supervisor_helper_locked(session, helper_thread_id).await;
+     };
+
++    let model_rejected = matches!(terminal_status, AgentStatus::Errored(_))
++        && session
++            .services
++            .local_agent_runtime
++            .control(session.session_id())
++            .supervisor_model_rejected(helper_thread_id)
++            .await;
+     let finish_result = finish_supervisor_helper_locked(session, helper_thread_id).await;
+     schedule_supervisor_failure_retry_locked(
+         session,
+         active_goal_id.as_str(),
+         &supervisor_terminal_status_description(&terminal_status),
++        model_rejected,
+     )
+     .await;
+     finish_result
+@@ -690,6 +709,7 @@ async fn schedule_supervisor_failure_retry_locked(
+     session: &Arc<Session>,
+     goal_id: &str,
+     failure: &str,
++    model_rejected: bool,
+ ) {
+     let retry_active_goal = if let Some(state_db) = session.state_db().as_ref() {
+         match state_db
+@@ -720,6 +740,30 @@ async fn schedule_supervisor_failure_retry_locked(
+         return;
+     }
+
++    if model_rejected && let Some(state_db) = session.state_db() {
++        match state_db
++            .thread_goals()
++            .hold_supervisor_for_rejected_model(session.thread_id, goal_id)
++            .await
++        {
++            Ok(false) => return,
++            Ok(true) => {
++                invalidate_supervisor_wakeup(session).await;
++                *session.goal_supervisor_runtime.snoozed_until.lock().await = None;
++                reset_failure_backoff(session).await;
++                session.send_event_raw(Event {
++                    id: format!("goal-supervisor-model-{}", ThreadId::new()),
++                    msg: EventMsg::Warning(WarningEvent {
++                        message: format!(
++                            "Goal supervisor model rejected: {failure}. Select a supported model and start a turn or resume the goal to retry.",
++                        ),
++                    }),
++                }).await;
++                return;
++            }
++            Err(err) => warn!("failed to persist supervisor model rejection: {err}"),
++        }
++    }
+     let retry = next_failure_retry(session, goal_id).await;
+     let retry_delay_ms = i64::try_from(retry.delay.as_millis()).unwrap_or(i64::MAX);
+     let persisted_deadline_ms = Utc::now().timestamp_millis().saturating_add(retry_delay_ms);
+@@ -1337,6 +1381,9 @@ async fn persisted_snooze_delay(
+         return Ok(None);
+     };
+     let now_ms = Utc::now().timestamp_millis();
++    if snoozed_until_ms == WAIT_FOR_MODEL_SELECTION {
++        return Ok(Some(Duration::MAX));
++    }
+     if snoozed_until_ms <= now_ms {
+         state_db
+             .thread_goals()
+diff --git a/codex-rs/core/src/session/native_mail.rs b/codex-rs/core/src/session/native_mail.rs
+index e9bfb84095fb5c3d472795752d1b779b525ab991..7596de0ac4397fa2c656c89cbb12e2161c250be1 100644
+--- a/codex-rs/core/src/session/native_mail.rs
++++ b/codex-rs/core/src/session/native_mail.rs
+@@ -6,6 +6,7 @@ use super::TurnContext;
+ use super::TurnInput;
+ use crate::PendingAgentMessage;
+ use crate::agent_communication::AgentCommunicationContext;
++use crate::agent_communication::AgentCommunicationKind;
+ use crate::agent_communication::SamplingPredecessor;
+ use crate::independent_thread::retention::is_independent_thread_message;
+ use codex_history::ResponseItemEnvelope;
+@@ -156,6 +157,24 @@ fn prepare(
+     })
+ }
+
++fn same_supervisor_error(existing: &str, incoming: &str) -> bool {
++    // An injected message can supply its own ID but has no server-side
++    // sender. Retries from different ephemeral helpers have different IDs.
++    let notification = |payload| {
++        let Envelope::Agent {
++            owner,
++            sender: Some(_),
++            mut communication,
++        } = serde_json::from_str(payload).ok()?
++        else {
++            return None;
++        };
++        communication.id = None;
++        Some((owner, communication))
++    };
++    notification(existing).is_some_and(|saved| Some(saved) == notification(incoming))
++}
++
+ pub(crate) async fn accept(
+     db: &StateRuntime,
+     recipient: ThreadId,
+@@ -165,6 +184,24 @@ pub(crate) async fn accept(
+     submission_id: &str,
+ ) -> CodexResult<Receipt> {
+     let mail = prepare(recipient, owner, communication, context, submission_id)?;
++    // A client-supplied ID or identical user text never enables coalescing.
++    if !communication.trigger_turn
++        && context.is_some_and(|context| context.kind == AgentCommunicationKind::Result)
++        && let Some(group) = mail
++            .message_id
++            .strip_prefix("amsg_status_")
++            .and_then(|id| id.split_once('_').map(|(group, _)| group))
++    {
++        let prior = db
++            .thread_queue()
++            .accept_supervisor_error(recipient, &mail, group, same_supervisor_error)
++            .await
++            .map_err(storage_error)?;
++        return Ok(Receipt {
++            inserted: prior.is_none(),
++            id: prior.unwrap_or_else(|| submission_id.to_owned()),
++        });
++    }
+     let existing = db
+         .thread_queue()
+         .accept_native_mail_batch(recipient, &[mail])
+@@ -513,6 +550,38 @@ mod tests {
+     use crate::session::tests::make_session_and_context;
+     use codex_protocol::models::FunctionCallOutputPayload;
+
++    #[test]
++    fn supervisor_error_matching_rejects_injected_or_distinct_reports() {
++        let owner = SessionId::new();
++        let notification = |owner, sender, body: &str| {
++            let mut communication = InterAgentCommunication::new(
++                codex_protocol::AgentPath::root()
++                    .join("goal_supervisor")
++                    .unwrap(),
++                codex_protocol::AgentPath::root(),
++                Vec::new(),
++                body.to_owned(),
++                false,
++            );
++            communication.id = Some(ResponseItemId::with_suffix("amsg_status", ThreadId::new()));
++            serde_json::to_string(&Envelope::Agent {
++                owner,
++                sender,
++                communication,
++            })
++            .unwrap()
++        };
++        let first = notification(owner, Some(ThreadId::new()), "error");
++        let retry = notification(owner, Some(ThreadId::new()), "error");
++        let injected = notification(owner, None, "error");
++        let different = notification(owner, Some(ThreadId::new()), "other");
++        let other_owner = notification(SessionId::new(), Some(ThreadId::new()), "error");
++        assert!(same_supervisor_error(&first, &retry));
++        for saved in [injected, different, other_owner] {
++            assert!(!same_supervisor_error(&saved, &retry));
++        }
++    }
++
+     #[tokio::test]
+     async fn failed_append_then_successful_flush_retains_native_mail() -> anyhow::Result<()> {
+         for review in [false, true] {
+diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
+index 3230da837cc086622b75f3a2a8630aa920230368..e911ee9cd15cdd49cec76b426dd337eae55be8e0 100644
+--- a/codex-rs/core/src/session/turn.rs
++++ b/codex-rs/core/src/session/turn.rs
+@@ -1587,9 +1587,19 @@ pub(crate) async fn run_turn(
+                 sess.track_turn_codex_error(turn_context.as_ref(), &e);
+                 let mut error_event = terminal_error_event(&e, /*message_prefix*/ None);
+                 let model = &step_context.settings.model_info;
++                let rejection = rejected_model_reason(e.details(), &model.slug);
++                if crate::goal_supervisor::is_goal_supervisor_helper_source(
++                    &turn_context.session_source,
++                ) && (matches!(e.details(), CodexErrorDetails::ModelNotFound { .. })
++                    || rejection.is_some())
++                {
++                    sess.goal_supervisor_runtime
++                        .model_rejected
++                        .store(true, std::sync::atomic::Ordering::Release);
++                }
+                 if turn_context.model_profile.is_none()
+                     && model.slug == model.request_model_slug()
+-                    && let Some(reason) = rejected_model_reason(e.details(), &model.slug)
++                    && let Some(reason) = rejection
+                 {
+                     let presets = sess.services.models_manager.try_list_models().ok();
+                     error_event.message = model_selection_hint(
+diff --git a/codex-rs/state/src/runtime/goals.rs b/codex-rs/state/src/runtime/goals.rs
+index 505d1703bf58f009037f1c892bbd54ca4aaf0213..a024a5cb2b60b3774419e7d60a1ae56354fd936a 100644
+--- a/codex-rs/state/src/runtime/goals.rs
++++ b/codex-rs/state/src/runtime/goals.rs
+@@ -787,6 +787,32 @@ WHERE thread_id = ? AND goal_id = ?
+             .flatten())
+     }
+
++    /// A terminal helper can race replacement of the goal. Never overwrite a
++    /// newer goal's schedule with a hold for the old model.
++    pub async fn hold_supervisor_for_rejected_model(
++        &self,
++        thread_id: ThreadId,
++        goal_id: &str,
++    ) -> anyhow::Result<bool> {
++        let result = sqlx::query(
++            "INSERT INTO thread_goal_supervisor_state
++             (thread_id, goal_id, snoozed_until_ms, updated_at_ms)
++             SELECT thread_id, goal_id, ?, ? FROM thread_goals
++             WHERE thread_id = ? AND goal_id = ? AND status = 'active'
++             ON CONFLICT(thread_id) DO UPDATE SET
++               goal_id = excluded.goal_id,
++               snoozed_until_ms = excluded.snoozed_until_ms,
++               updated_at_ms = excluded.updated_at_ms",
++        )
++        .bind(i64::MAX)
++        .bind(datetime_to_epoch_millis(Utc::now()))
++        .bind(thread_id.to_string())
++        .bind(goal_id)
++        .execute_with_busy_retry(self.pool.as_ref())
++        .await?;
++        Ok(result.rows_affected() == 1)
++    }
++
+     pub async fn set_thread_goal_supervisor_snoozed_until_ms(
+         &self,
+         thread_id: ThreadId,
+@@ -2046,6 +2072,57 @@ mod tests {
+         assert_eq!(10, goal.time_used_seconds);
+     }
+
++    #[tokio::test]
++    async fn rejected_model_hold_survives_restart_and_cannot_replace_a_new_goal_schedule() {
++        let runtime = test_runtime().await;
++        let thread = test_thread_id();
++        upsert_test_thread(&runtime, thread).await;
++        let goals = runtime.thread_goals();
++        let first = goals
++            .replace_thread_goal(thread, "old", crate::ThreadGoalStatus::Active, None)
++            .await
++            .unwrap();
++        assert!(
++            goals
++                .hold_supervisor_for_rejected_model(thread, &first.goal_id)
++                .await
++                .unwrap()
++        );
++        let config = runtime.sqlite().clone();
++        drop(runtime);
++        let db = crate::StateRuntime::init(config, "test-provider".into())
++            .await
++            .unwrap();
++        let goals = db.thread_goals();
++        let schedule = goals
++            .get_active_goal_supervisor_schedule(thread)
++            .await
++            .unwrap()
++            .unwrap();
++        assert_eq!(schedule.snoozed_until_ms, Some(i64::MAX));
++        let next = goals
++            .replace_thread_goal(thread, "new", crate::ThreadGoalStatus::Active, None)
++            .await
++            .unwrap();
++        goals
++            .set_thread_goal_supervisor_snoozed_until_ms(thread, &next.goal_id, Some(987))
++            .await
++            .unwrap();
++        assert!(
++            !goals
++                .hold_supervisor_for_rejected_model(thread, &first.goal_id)
++                .await
++                .unwrap()
++        );
++        assert_eq!(
++            goals
++                .get_thread_goal_supervisor_snoozed_until_ms(thread, &next.goal_id)
++                .await
++                .unwrap(),
++            Some(987)
++        );
++    }
++
+     #[tokio::test]
+     async fn supervisor_snooze_state_is_scoped_to_current_goal_id() {
+         let runtime = test_runtime().await;
+diff --git a/codex-rs/state/src/runtime/queued_items.rs b/codex-rs/state/src/runtime/queued_items.rs
+index b8c8fc792bceeb1cd45763912b0cfada19b453d5..f990079465c8054e976f84b9fa04b61bf2a6eb94 100644
+--- a/codex-rs/state/src/runtime/queued_items.rs
++++ b/codex-rs/state/src/runtime/queued_items.rs
+@@ -17,6 +17,13 @@ pub struct NativeMail {
+     pub payload: String,
+ }
+
++/// IDs narrow the lookup, but only the receiver can recognize a matching
++/// supervisor notification in the serialized envelope.
++struct SupervisorErrorMatch {
++    prefix: String,
++    equivalent: fn(&str, &str) -> bool,
++}
++
+ /// SQLite-backed persistence for durable, thread-scoped user messages.
+ #[derive(Clone)]
+ pub struct SqliteQueueStore {
+@@ -50,6 +57,34 @@ impl SqliteQueueStore {
+         &self,
+         thread_id: ThreadId,
+         messages: &[NativeMail],
++    ) -> anyhow::Result<Vec<Option<String>>> {
++        self.accept_batch(thread_id, messages, None).await
++    }
++
++    /// An error may recur after acknowledgement. Only a still-unread
++    /// notification can represent another failure of the same supervisor.
++    pub async fn accept_supervisor_error(
++        &self,
++        thread_id: ThreadId,
++        mail: &NativeMail,
++        group: &str,
++        equivalent: fn(&str, &str) -> bool,
++    ) -> anyhow::Result<Option<String>> {
++        anyhow::ensure!(group.len() == 24 && group.bytes().all(|b| b.is_ascii_hexdigit()));
++        let prefix = format!("amsg_status_{group}_");
++        anyhow::ensure!(mail.message_id.starts_with(&prefix));
++        let error = SupervisorErrorMatch { prefix, equivalent };
++        let mut receipts = self
++            .accept_batch(thread_id, std::slice::from_ref(mail), Some(error))
++            .await?;
++        Ok(receipts.pop().expect("one receipt per message"))
++    }
++
++    async fn accept_batch(
++        &self,
++        thread_id: ThreadId,
++        messages: &[NativeMail],
++        error: Option<SupervisorErrorMatch>,
+     ) -> anyhow::Result<Vec<Option<String>>> {
+         let mut conn = self.pool.acquire().await?;
+         // The ordinary user queue uses NORMAL. Do not change the durability
+@@ -60,6 +95,29 @@ impl SqliteQueueStore {
+             .await?;
+         let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
+         let thread = thread_id.to_string();
++        if let Some(SupervisorErrorMatch { prefix, equivalent }) = error {
++            // Check under BEGIN IMMEDIATE so a concurrent send or confirmation
++            // cannot pass between the lookup and insertion. Exact-ID retries
++            // still go through the original fingerprint check below.
++            let prior: Option<(String, String)> = sqlx::query_as(
++                "SELECT submission_id, payload FROM frodex_native_mail
++                 WHERE thread_id = ? AND message_id GLOB ? AND payload IS NOT NULL
++                 AND NOT EXISTS (SELECT 1 FROM frodex_native_mail WHERE thread_id = ? AND message_id = ?)
++                 ORDER BY sequence DESC LIMIT 1",
++            )
++            .bind(&thread)
++            .bind(format!("{prefix}*"))
++            .bind(&thread)
++            .bind(&messages[0].message_id)
++            .fetch_optional(tx.as_mut())
++            .await?;
++            if let Some((id, payload)) = prior
++                && equivalent(&payload, &messages[0].payload)
++            {
++                tx.commit().await?;
++                return Ok(vec![Some(id)]);
++            }
++        }
+         let mut receipts = Vec::with_capacity(messages.len());
+         for NativeMail {
+             message_id,
+diff --git a/codex-rs/state/src/runtime/queued_items_tests.rs b/codex-rs/state/src/runtime/queued_items_tests.rs
+index 24ccf1e75c6f652cb91b66d339728eeeaacebdac..04952abc2e29fd1f91b54ff4b7813300dd509198 100644
+--- a/codex-rs/state/src/runtime/queued_items_tests.rs
++++ b/codex-rs/state/src/runtime/queued_items_tests.rs
+@@ -73,6 +73,100 @@ async fn native_mail_acceptance_survives_reopen_and_never_enters_user_queue() {
+     assert!(queue.pending_native_mail(thread).await.unwrap().is_empty());
+ }
+
++#[tokio::test]
++async fn supervisor_errors_coalesce_only_while_unread_across_restart() {
++    let (runtime, thread) = runtime_with_thread().await;
++    let queue = runtime.thread_queue();
++    let group = "0123456789abcdef01234567";
++    let other = "0123456789abcdef01234568";
++    let status = |group: &str, index: u8| NativeMail {
++        message_id: format!("amsg_status_{group}_{index}"),
++        submission_id: index.to_string(),
++        fingerprint: [index; 32],
++        payload: group.to_owned(),
++    };
++    let first = status(group, 1);
++    let second = status(group, 2);
++    let (a, b) = tokio::join!(
++        queue.accept_supervisor_error(thread, &first, group, str::eq),
++        queue.accept_supervisor_error(thread, &second, group, str::eq),
++    );
++    let (accepted, id) = match (a.unwrap(), b.unwrap()) {
++        (None, Some(id)) => (first, id),
++        (Some(id), None) => (second, id),
++        _ => panic!("expected exactly one new notification"),
++    };
++    assert_eq!(id, accepted.submission_id);
++    let config = runtime.sqlite().clone();
++    drop(runtime);
++    let db = StateRuntime::init(config, "test-provider".into())
++        .await
++        .unwrap();
++    let queue = db.thread_queue();
++    assert_eq!(
++        queue
++            .accept_supervisor_error(thread, &status(group, 3), group, str::eq)
++            .await
++            .unwrap(),
++        Some(id)
++    );
++    assert_eq!(
++        queue
++            .accept_supervisor_error(thread, &status(other, 4), other, str::eq)
++            .await
++            .unwrap(),
++        None
++    );
++    assert_eq!(
++        queue
++            .accept_supervisor_error(ThreadId::new(), &status(group, 5), group, str::eq)
++            .await
++            .unwrap(),
++        None
++    );
++    assert_eq!(
++        queue
++            .accept_native_mail(
++                thread,
++                &format!("amsg_status_{group}_user"),
++                "user",
++                &[6; 32],
++                "user"
++            )
++            .await
++            .unwrap(),
++        None
++    );
++    assert_eq!(queue.pending_native_mail(thread).await.unwrap().len(), 3);
++    queue
++        .confirm_native_mail(thread, &accepted.message_id)
++        .await
++        .unwrap();
++    assert_eq!(
++        queue
++            .accept_supervisor_error(thread, &status(group, 7), group, str::eq)
++            .await
++            .unwrap(),
++        None
++    );
++    assert_eq!(
++        queue
++            .accept_supervisor_error(thread, &accepted, group, str::eq)
++            .await
++            .unwrap(),
++        Some(accepted.submission_id.clone())
++    );
++    let mut conflict = accepted;
++    conflict.fingerprint = [0; 32];
++    assert!(
++        queue
++            .accept_supervisor_error(thread, &conflict, group, str::eq)
++            .await
++            .is_err()
++    );
++    assert_eq!(queue.pending_native_mail(thread).await.unwrap().len(), 3);
++}
++
+ #[tokio::test]
+ async fn conflicting_native_mail_rolls_back_the_entire_batch() {
+     let (runtime, thread) = runtime_with_thread().await;

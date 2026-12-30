@@ -1,0 +1,6 @@
+Bound queued steer and queue-list waits behind thread requests
+
+Let adjacent controls run in submission order during thread/read,
+without passing a writer. Refuse a control still waiting after five
+seconds. Once it starts, only the handler can report the outcome so
+a timeout never encourages a duplicate input.
