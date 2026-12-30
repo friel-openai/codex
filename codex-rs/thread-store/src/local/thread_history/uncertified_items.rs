@@ -1975,15 +1975,12 @@ pub(super) async fn scan_selected_items(
     ))
 }
 
-/// Returns a page only if the canonical sources prove the target has no ancestor items.
+/// Verify a page against the selected lineage, or prove a root-only turn.
 pub(in crate::local) async fn try_list_uncertified_turn_items(
     store: &LocalThreadStore,
     params: &ListItemsParams,
 ) -> ThreadStoreResult<Option<ItemPage>> {
-    if matches!(
-        params.position.as_ref(),
-        Some(ListItemsPosition::ItemAnchor { .. })
-    ) || params.item_ids.is_some()
+    if params.item_ids.is_some()
         || params.sort_key != ItemSortKey::CreatedAtOrdinal
         || params.after_updated_at_ordinal.is_some()
         || params.before_updated_at_ordinal.is_some()
@@ -1999,7 +1996,13 @@ pub(in crate::local) async fn try_list_uncertified_turn_items(
         "list_items",
     )
     .await?;
-    match super::read::source_backed_items(store, params).await {
+    let page = super::read::source_backed_items(store, params).await;
+    // The root shortcut below cannot locate an anchor in a predecessor or
+    // establish that a missing ID is outside the selected turn.
+    if matches!(params.position, Some(ListItemsPosition::ItemAnchor { .. })) {
+        return page;
+    }
+    match page {
         Ok(Some(page)) => return Ok(Some(page)),
         Ok(None) | Err(ThreadStoreError::InvalidRequest { .. }) => {}
         Err(error) => return Err(error),
