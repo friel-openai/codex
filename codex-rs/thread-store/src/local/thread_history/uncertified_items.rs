@@ -66,6 +66,8 @@ pub(super) use persistent_scan::inject_swap_restore_fault;
 #[cfg(test)]
 pub(super) use persistent_scan::inject_swap_restore_pause;
 #[cfg(test)]
+pub(super) use persistent_scan::save;
+#[cfg(test)]
 pub(super) use persistent_scan::swap_encoder_available;
 
 const MAX_CACHED_THREADS: usize = 8;
