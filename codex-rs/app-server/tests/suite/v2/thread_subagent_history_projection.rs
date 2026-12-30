@@ -119,6 +119,187 @@ async fn paginated_thread_history_filters_subagents_without_changing_turn_pages(
 }
 
 #[tokio::test]
+async fn empty_resume_skips_projection_but_populated_responses_keep_it() -> Result<()> {
+    let fixture = SubagentHistoryFixture::new_with_segments(
+        ThreadHistoryMode::Paginated,
+        7,
+        /*with_state_db*/ true,
+        /*build_certificate*/ true,
+        /*active_checkpoint*/ false,
+    )
+    .await?;
+    let (empty, empty_events) = traced_cold_resume(&fixture, None).await?;
+    assert!(empty.thread.turns.is_empty());
+    assert!(empty.initial_turns_page.is_none());
+    assert!(empty_events.iter().any(is_rollout_open));
+    assert_eq!(projection_rollout_open_count(&empty_events), 0);
+
+    let (populated, populated_events) = traced_cold_resume(
+        &fixture,
+        Some(ThreadResumeInitialTurnsPageParams {
+            limit: Some(7),
+            sort_direction: Some(SortDirection::Desc),
+            items_view: Some(TurnItemsView::Full),
+        }),
+    )
+    .await?;
+    assert!(populated.thread.turns.is_empty());
+    let page = populated
+        .initial_turns_page
+        .as_ref()
+        .expect("resume returns the requested turns page");
+    assert_eq!(page.data.len(), 7);
+    assert_projection_wiring(&page.data, &fixture);
+    let items = page
+        .data
+        .iter()
+        .flat_map(|turn| turn.items.iter())
+        .collect::<Vec<_>>();
+    assert!(!items.iter().any(|item| item.id() == STALE_SPAWN_ID));
+    let mixed_spawn = items
+        .iter()
+        .find(|item| item.id() == MIXED_SPAWN_ID)
+        .expect("mixed spawn retains its recently interacting agent");
+    let recent_interaction = items
+        .iter()
+        .find(|item| item.id() == RECENT_INTERACTION_ID)
+        .expect("recent interaction remains");
+    match (&mixed_spawn.payload, &recent_interaction.payload) {
+        (
+            ThreadItemPayload::CollabAgentToolCall {
+                receiver_thread_ids,
+                agents_states,
+                ..
+            },
+            ThreadItemPayload::CollabAgentToolCall {
+                receiver_thread_ids: recent_ids,
+                ..
+            },
+        ) => {
+            assert_eq!(recent_ids.len(), 1);
+            assert_eq!(receiver_thread_ids, recent_ids);
+            assert_eq!(agents_states.len(), 1);
+            assert!(agents_states.contains_key(&recent_ids[0]));
+        }
+        _ => panic!("fixture items must contain collaboration calls"),
+    }
+    assert!(projection_rollout_open_count(&populated_events) >= 5);
+
+    let mut without_page = populated.clone();
+    without_page.initial_turns_page = None;
+    // Shutdown and restart can update recency independently of the requested page.
+    without_page.thread.updated_at = empty.thread.updated_at;
+    without_page.thread.recency_at = empty.thread.recency_at;
+    assert_eq!(without_page, empty);
+
+    let mut app_server = fixture.app_server().await?;
+    let listed = read_all_turn_pages(&mut app_server, fixture.thread_id).await?;
+    assert_eq!(page.data, listed.iter().rev().cloned().collect::<Vec<_>>());
+    let request_id = app_server
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: fixture.thread_id.to_string(),
+            exclude_turns: false,
+            initial_turns_page: None,
+            ..Default::default()
+        })
+        .await?;
+    let full: ThreadResumeResponse =
+        timeout(READ_TIMEOUT, app_server.read_response(request_id)).await??;
+    assert!(full.initial_turns_page.is_none());
+    assert_eq!(full.thread.turns, listed);
+    assert_projection_wiring(&full.thread.turns, &fixture);
+    Ok(())
+}
+
+#[tokio::test]
+async fn empty_initial_turns_page_skips_projection() -> Result<()> {
+    let fixture = SubagentHistoryFixture::new_with_segments(
+        ThreadHistoryMode::Paginated,
+        0,
+        /*with_state_db*/ false,
+        /*build_certificate*/ false,
+        /*active_checkpoint*/ false,
+    )
+    .await?;
+    let (without_page, _) = traced_cold_resume(&fixture, None).await?;
+    let (with_page, events) = traced_cold_resume(
+        &fixture,
+        Some(ThreadResumeInitialTurnsPageParams {
+            limit: Some(7),
+            sort_direction: Some(SortDirection::Desc),
+            items_view: Some(TurnItemsView::Full),
+        }),
+    )
+    .await?;
+    assert!(with_page.thread.turns.is_empty());
+    assert!(
+        with_page
+            .initial_turns_page
+            .as_ref()
+            .expect("resume returns the requested turns page")
+            .data
+            .is_empty()
+    );
+    assert!(events.iter().any(is_rollout_open));
+    assert_eq!(projection_rollout_open_count(&events), 0);
+    let mut without_returned_page = with_page;
+    without_returned_page.initial_turns_page = None;
+    without_returned_page.thread.updated_at = without_page.thread.updated_at;
+    without_returned_page.thread.recency_at = without_page.thread.recency_at;
+    assert_eq!(without_returned_page, without_page);
+    Ok(())
+}
+
+async fn traced_cold_resume(
+    fixture: &SubagentHistoryFixture,
+    initial_turns_page: Option<ThreadResumeInitialTurnsPageParams>,
+) -> Result<(ThreadResumeResponse, Vec<serde_json::Value>)> {
+    let mut app_server = TestAppServer::builder()
+        .with_codex_home(fixture.codex_home.path())
+        .without_auto_env()
+        .with_env_overrides(&[("FRODEX_HISTORY_IO_TRACE", Some("1"))])
+        .with_json_logging("warn,codex_app_server=info,codex_history_io=trace")
+        .build_initialized()
+        .await?;
+    let request_id = app_server
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: fixture.thread_id.to_string(),
+            exclude_turns: true,
+            initial_turns_page,
+            ..Default::default()
+        })
+        .await?;
+    let response = timeout(READ_TIMEOUT, app_server.read_response(request_id)).await??;
+    assert!(app_server.shutdown_gracefully().await?.success());
+    app_server
+        .wait_for_matching_json_log_event(
+            "app-server processor shutdown",
+            |event| event["fields"]["message"] == "processor task exited",
+            READ_TIMEOUT,
+        )
+        .await?;
+    Ok((response, app_server.json_log_events()?))
+}
+
+fn is_rollout_open(event: &serde_json::Value) -> bool {
+    event["fields"]["event.name"] == "codex.history.rollout.open"
+}
+
+fn projection_rollout_open_count(events: &[serde_json::Value]) -> usize {
+    events
+        .iter()
+        .filter(|event| is_rollout_open(event))
+        .filter(|event| {
+            event["spans"].as_array().is_some_and(|spans| {
+                spans
+                    .iter()
+                    .any(|span| span["name"] == "subagent_history_projection.load")
+            })
+        })
+        .count()
+}
+
+#[tokio::test]
 async fn long_paginated_history_pages_match_cold_resume() -> Result<()> {
     let fixture = SubagentHistoryFixture::new_with_segments(
         ThreadHistoryMode::Paginated,
@@ -1051,7 +1232,7 @@ impl SubagentHistoryFixture {
         build_certificate: bool,
         active_checkpoint: bool,
     ) -> Result<Self> {
-        assert!(segment_count >= 7);
+        assert!(segment_count == 0 || segment_count >= 7);
         assert!(!build_certificate || with_state_db);
         let codex_home = TempDir::new()?;
         MockResponsesConfig::new("http://127.0.0.1:1")
