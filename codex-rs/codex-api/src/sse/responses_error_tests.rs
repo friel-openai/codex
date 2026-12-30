@@ -266,7 +266,7 @@ fn statusless_model_errors_have_no_http_status() {
             let event = serde_json::from_value(event).unwrap();
             let error = process_responses_event(event).unwrap_err().into_api_error();
             assert!(
-                matches!(&error, ApiError::ModelNotFound { message, status: None }
+                matches!(&error, ApiError::ModelNotFound { message, status: None, .. }
                     if message == "model_not_found"),
                 "expected a statusless model error, got {error:?}"
             );

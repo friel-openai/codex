@@ -3,7 +3,6 @@ use crate::environment_selection::InitialTurnEnvironmentRecovery;
 use crate::mcp::McpEnvironmentScope;
 use crate::mcp::McpThreadIdentity;
 use crate::session::mcp_runtime::McpPublishOutcome;
-use crate::tools::handlers::resolve_tool_environment;
 use futures::SinkExt;
 use futures::StreamExt;
 use std::sync::atomic::AtomicUsize;
@@ -108,33 +107,28 @@ async fn invalidated_late_publication_revokes_captured_worker(disabled_required:
         )
         .await;
     let selections = environments.all_selections();
-    let projection = session
-        .services
-        .mcp_manager
-        .runtime_config_for_step(
-            &desired.config,
-            &session.services.mcp_thread_init,
-            &session.services.thread_extension_data,
-            McpThreadIdentity {
-                auth_changed: false,
-                session_source: &desired.session_source,
-                originator: &desired.originator,
-                disabled_plugin_ids: &desired.disabled_plugin_ids,
-                environments: McpEnvironmentScope::Selected(&selections),
-            },
-            &[],
-            None,
-            None,
-        )
-        .await;
     let publication = {
         let session = Arc::clone(&session);
         tokio::spawn(async move {
+            let projection = session.services.mcp_manager.runtime_config_for_step(
+                &desired.config,
+                &session.services.mcp_thread_init,
+                &session.services.thread_extension_data,
+                McpThreadIdentity {
+                    auth_changed: false,
+                    session_source: &desired.session_source,
+                    originator: &desired.originator,
+                    disabled_plugin_ids: &desired.disabled_plugin_ids,
+                    environments: McpEnvironmentScope::Selected(&selections),
+                },
+                Vec::new(),
+                None,
+                None,
+            );
             session
                 .publish_mcp_runtime(
                     &desired,
-                    projection,
-                    &[],
+                    Box::pin(projection),
                     None,
                     codex_mcp::McpConnectionPoolMode::Reuse,
                 )
@@ -181,7 +175,7 @@ async fn invalidated_late_publication_revokes_captured_worker(disabled_required:
         .expect("publication task");
     assert!(matches!(outcome, McpPublishOutcome::NotPublished));
     assert!(revoked.is_cancelled());
-    assert!(resolve_tool_environment(&environments, Some("late-worker")).is_err());
+    assert!(environments.resolve_env(Some("late-worker")).is_err());
     std::assert_eq!(process_starts.load(Ordering::Relaxed), 0);
     server.abort();
 }

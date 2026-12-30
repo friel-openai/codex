@@ -244,6 +244,7 @@ async fn sample_from_large_certified_history_does_not_materialize_parent_turns()
     );
     store
         .create_thread(CreateThreadParams {
+            last_inherited_turn_id: None,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,

@@ -5810,6 +5810,7 @@ fn compress_rollout_for_test(path: &Path) {
 
 fn create_params(thread_id: ThreadId, history_mode: ThreadHistoryMode) -> CreateThreadParams {
     CreateThreadParams {
+        last_inherited_turn_id: None,
         creator_user_id: None,
         creator_account_id: None,
         session_id: thread_id.into(),
