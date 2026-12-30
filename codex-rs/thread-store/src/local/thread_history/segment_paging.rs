@@ -103,7 +103,10 @@ pub(super) async fn certified_history_head(
     }
     let lineage = certified_root_lineage(&walk, params.thread_id);
     let head = history_head_from_lineage(&mut transaction, &lineage, params).await?;
-    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
+    if !proof
+        .page_is_current(store, params.thread_id, &walk)
+        .await?
+    {
         return Ok(None);
     }
     transaction.commit().await.map_err(thread_history_error)?;
@@ -150,7 +153,10 @@ pub(super) async fn page_certified_single_owner_turn_rows(
     let page = page_turn_rows_with_connection(&mut transaction, &lineage, params, options).await?;
     // An interrupted turn can have no prompt. The single-owner proof above
     // excludes fork boundaries with a summary inherited from a different owner.
-    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
+    if !proof
+        .page_is_current(store, params.thread_id, &walk)
+        .await?
+    {
         drop(transaction);
         return Ok(Some(LazyPage::Full(walk.resolve_full().await?)));
     }
@@ -199,7 +205,10 @@ pub(super) async fn certified_full_turn_items(
             page.rows.into_iter().map(|row| row.item).collect(),
         );
     }
-    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
+    if !proof
+        .page_is_current(store, params.thread_id, &walk)
+        .await?
+    {
         return Ok(None);
     }
     transaction.commit().await.map_err(thread_history_error)?;
@@ -298,7 +307,10 @@ pub(super) async fn page_certified_item_rows(
             }
         }
     }
-    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
+    if !proof
+        .page_is_current(store, params.thread_id, &walk)
+        .await?
+    {
         drop(transaction);
         return Ok(Some(LazyPage::Full(walk.resolve_full().await?)));
     }
@@ -486,7 +498,9 @@ pub(super) async fn page_lazy_item_rows(
         return Err(invalid_cursor("position outside thread lineage"));
     }
     if let Some(proof) = &certificate
-        && (!proof.files_unchanged().await || !walk.selected_is_current().await?)
+        && !proof
+            .page_is_current(store, params.thread_id, &walk)
+            .await?
     {
         drop(transaction);
         return Ok(LazyPage::Full(walk.resolve_full().await?));
@@ -556,7 +570,10 @@ pub(super) async fn page_certified_ascending_item_rows(
     }
     let lineage = walk.snapshot();
     let page = page_item_rows_with_connection(&mut transaction, &lineage, params).await?;
-    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
+    if !proof
+        .page_is_current(store, params.thread_id, &walk)
+        .await?
+    {
         drop(transaction);
         return Ok(LazyPage::Full(walk.resolve_full().await?));
     }

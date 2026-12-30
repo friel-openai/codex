@@ -131,19 +131,35 @@ impl RetrySourceStamp {
     }
 
     async fn read(path: &Path) -> ThreadStoreResult<Self> {
+        Self::read_file(path.to_owned()).await
+    }
+
+    async fn read_file(path: PathBuf) -> ThreadStoreResult<Self> {
+        let (cancel, receiver) = tokio::sync::oneshot::channel::<()>();
+        let result =
+            tokio::task::spawn_blocking(move || Self::read_blocking(&path, || cancel.is_closed()))
+                .await
+                .map_err(|err| lineage_io_error(io::Error::other(err)))?;
+        drop(receiver);
+        result
+    }
+
+    fn read_blocking(path: &Path, cancelled: impl Fn() -> bool) -> ThreadStoreResult<Self> {
         use sha2::Digest;
-        use tokio::io::AsyncReadExt;
-        let mut file = tokio::fs::File::open(path)
-            .await
-            .map_err(lineage_io_error)?;
-        let metadata = file.metadata().await.map_err(lineage_io_error)?;
+        let mut file = std::fs::File::open(path).map_err(lineage_io_error)?;
+        let metadata = file.metadata().map_err(lineage_io_error)?;
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         let mut digest = sha2::Sha256::new();
         let mut buffer = vec![0_u8; 64 * 1024];
         let mut bytes_read = 0_u64;
         loop {
-            let count = file.read(&mut buffer).await.map_err(lineage_io_error)?;
+            if cancelled() {
+                return Err(lineage_io_error(io::Error::other(
+                    "source hashing cancelled",
+                )));
+            }
+            let count = file.read(&mut buffer).map_err(lineage_io_error)?;
             if count == 0 {
                 break;
             }
@@ -155,7 +171,7 @@ impl RetrySourceStamp {
                     })?;
             digest.update(&buffer[..count]);
         }
-        let current = tokio::fs::metadata(path).await.map_err(lineage_io_error)?;
+        let current = std::fs::metadata(path).map_err(lineage_io_error)?;
         let stamp = Self {
             len: metadata.len(),
             modified: metadata.modified().map_err(lineage_io_error)?,
@@ -1641,11 +1657,21 @@ impl RolloutLineage {
     pub(super) async fn projection_source_stamps(
         &self,
     ) -> ThreadStoreResult<Vec<RetrySourceStamp>> {
-        let mut stamps = Vec::with_capacity(self.segments.len());
-        for segment in &self.segments {
-            stamps.push(RetrySourceStamp::read(segment.rollout_path()).await?);
-        }
-        Ok(stamps)
+        use futures::StreamExt;
+        use futures::TryStreamExt;
+
+        // The certificate pairs stamps with segments by position, not by
+        // completion order. Limit concurrent reads and stop them on error.
+        let files: Vec<_> = self
+            .segments
+            .iter()
+            .map(|s| s.rollout_path.clone())
+            .collect();
+        futures::stream::iter(files)
+            .map(RetrySourceStamp::read_file)
+            .buffered(4)
+            .try_collect()
+            .await
     }
 
     pub(super) async fn validate_retry_source(&self, path: &Path) -> ThreadStoreResult<()> {

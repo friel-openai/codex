@@ -188,6 +188,7 @@ const MAX_CACHED_ANCHORS: usize = 200_000;
 #[cfg(test)]
 tokio::task_local! {
     pub(super) static TEST_CACHED_ANCHORS: usize;
+    pub(super) static TEST_PREDECESSOR_SCANS: std::cell::Cell<usize>;
 }
 const MAX_ANCHOR_BYTES: usize = 32 * 1024 * 1024;
 const ANCHOR_LIMIT: &str = "rotated item index exceeds its source verification limit";
@@ -1766,10 +1767,47 @@ pub(super) enum PageIndex {
     Certified,
 }
 
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "only one reader per logical thread can build an overflow index at a time"
+)]
 pub(super) async fn page_index(
     store: &LocalThreadStore,
     id: ThreadId,
 ) -> ThreadStoreResult<Option<PageIndex>> {
+    // The scan slot cannot stay locked during replay (migration uses it).
+    // Coordinate readers separately, without holding a writer reservation
+    // or retaining idle threads. Waiters must recheck the current files.
+    let build = {
+        let mut builds = store.page_index_builds.lock().await;
+        if let Some(build) = builds.get(&id).and_then(std::sync::Weak::upgrade) {
+            build
+        } else {
+            builds.retain(|_, lock| lock.strong_count() != 0);
+            let build = Arc::new(tokio::sync::Mutex::new(()));
+            builds.insert(id, Arc::downgrade(&build));
+            build
+        }
+    };
+    let _guard = build.lock().await;
+    // Source-backed resume and page requests can arrive after the builder
+    // exits, including on a new process. Never substitute an uncertified
+    // checkpoint for a scan, even if the checkpoint points to EOF.
+    if store.state_db.is_some() {
+        let mut walk = HistoryPageWalk::new(store, id).await?;
+        if matches!(walk.next_older_deferred().await?, WalkStep::Segment)
+            && !walk.complete()
+            && super::certificate_is_current_for_single_owner(
+                store,
+                walk.root_rollout_id(),
+                walk.root_path(),
+                id,
+            )
+            .await?
+        {
+            return Ok(Some(PageIndex::Certified));
+        }
+    }
     let previous = store.overflow_history.lock().await.clone();
     if let Some(previous) = previous.filter(|p| p.id == id)
         && let Some(current) = discover_cached(store, id, &previous.scan).await?
@@ -2883,6 +2921,8 @@ async fn scan_predecessors(
     require_sealed_cutoffs: bool,
     disk: Option<AnchorIndex>,
 ) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
+    #[cfg(test)]
+    let _ = TEST_PREDECESSOR_SCANS.try_with(|n| n.set(n.get() + 1));
     let segments = graph.lineage.segments();
     let root = segments.last().expect("discover requires a root").clone();
     let cancelled = ScanCancellation::default();
