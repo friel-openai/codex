@@ -551,6 +551,7 @@ impl UnifiedExecProcessManager {
         let prepared = &request.prepared;
         let command = &prepared.resolved.command;
         let cwd = prepared.cwd.clone();
+        let auth_owner = context.session.services.auth_manager.auth_owner();
         let process_id = request.reservation.id;
         let (attempt, mut deferred_network_approval) =
             self.open_session_with_sandbox(&request, context).await?;
@@ -714,6 +715,7 @@ impl UnifiedExecProcessManager {
                 prepared.hook_command.clone(),
                 cwd.clone(),
                 prepared.turn_environment.selection.environment_id.clone(),
+                auth_owner,
                 permissions,
                 plugin_attribution.clone(),
                 start,
@@ -1021,14 +1023,20 @@ impl UnifiedExecProcessManager {
         let _interaction_guard = locked_process.interaction_lock().lock_owned().await;
         // A queued write must observe strict review enabled while it was waiting.
         let strict_auto_review = context.step_context.turn.strict_auto_review_enabled();
-        let approval = {
+        let (auth_owner, approval) = {
             let store = self.process_store.lock().await;
             let entry = store
                 .processes
                 .get(&process_id)
                 .filter(|entry| Arc::ptr_eq(&entry.process, locked_process))
                 .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
-            entry.stdin_approval(context, request.input, strict_auto_review)?
+            if entry.auth_owner != context.session.services.auth_manager.auth_owner() {
+                return Err(UnifiedExecError::TerminalOwnerChanged);
+            }
+            (
+                entry.auth_owner.clone(),
+                entry.stdin_approval(context, request.input, strict_auto_review)?,
+            )
         };
         if let Some((approval, approval_reason)) = approval {
             let unreviewable_input_error = || {
@@ -1119,6 +1127,9 @@ impl UnifiedExecProcessManager {
         // A Code Mode callback can outlive its turn while approval is pending.
         // Cancel before a write can consume the final output of an exited remote process.
         let has_input = !request.input.is_empty();
+        if !auth_owner.is_current() {
+            return Err(UnifiedExecError::TerminalOwnerChanged);
+        }
         if has_input
             && (context.cancellation_token.is_cancelled()
                 || context.step_context.turn_cancellation.is_cancelled())
@@ -1245,6 +1256,10 @@ impl UnifiedExecProcessManager {
                 .await;
         }
 
+        // A long poll can span a change of account even when no input was sent.
+        if !auth_owner.is_current() {
+            return Err(UnifiedExecError::TerminalOwnerChanged);
+        }
         Ok(response)
     }
 
@@ -1343,6 +1358,7 @@ impl UnifiedExecProcessManager {
         hook_command: String,
         cwd: PathUri,
         environment_id: String,
+        auth_owner: codex_login::AuthOwner,
         permissions: super::TerminalPermissions,
         plugin_attribution: Option<PluginCommandAttribution>,
         started_at: Instant,
@@ -1369,6 +1385,7 @@ impl UnifiedExecProcessManager {
             hook_command,
             tty,
             environment_id,
+            auth_owner,
             permissions,
             network_approval,
             session: Arc::downgrade(&context.session),
@@ -1939,6 +1956,10 @@ impl UnifiedExecProcessManager {
             .processes
             .get(&process_id)
             .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
+        // Reject before on-demand verification can contact the new worker.
+        if !entry.auth_owner.is_current() {
+            return Err(UnifiedExecError::TerminalOwnerChanged);
+        }
         Ok(TerminalSession {
             process_id,
             process: Arc::clone(&entry.process),
