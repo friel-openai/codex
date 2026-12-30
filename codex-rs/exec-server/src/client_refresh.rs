@@ -218,14 +218,14 @@ impl LazyRemoteExecServerClient {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             // A new client makes the lookup stale. Recovery can also renew the
             // registration on the same client, so compare it under the connection lock.
-            if !match (&observed, &*current) {
+            if !match (&observed, &current.client) {
                 (Some(observed), Some(current)) => Arc::ptr_eq(&observed.inner, &current.inner),
                 (None, None) => true,
                 _ => false,
             } {
                 continue;
             }
-            if let Some(client) = current.as_ref() {
+            if let Some(client) = current.client.as_ref() {
                 let connection = client
                     .inner
                     .connection
@@ -245,7 +245,7 @@ impl LazyRemoteExecServerClient {
                         }) if key == &executor_public_key
                     )
                 {
-                    break (current.clone(), None);
+                    break (current.client.clone(), None);
                 }
                 // Claim retirement before recovery can install another registration.
                 // Transport shutdown and pending-work cleanup happen outside these locks.
@@ -264,7 +264,7 @@ impl LazyRemoteExecServerClient {
                 ..Default::default()
             });
             *reconnect = Some(Arc::clone(&attempt));
-            break (current.clone(), Some(attempt));
+            break (current.client.clone(), Some(attempt));
         };
         let client = match attempt {
             Some(attempt) => {
@@ -373,13 +373,12 @@ impl LazyRemoteExecServerClient {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if !attempt.cancelled.is_cancelled() {
-                    if current.is_some() {
-                        self.retire_initial_recovery();
-                    }
+                    let can_reverify =
+                        attempt.transport.is_none() && is_authenticated_loopback(transport);
                     client.attach_environment_connection_state(
                         self.environment_connection_state_tx.clone(),
                     );
-                    *current = Some(client.clone());
+                    current.install(client.clone(), can_reverify);
                     observation.outcome = ConnectionAttemptOutcome::Success;
                     return Ok(client);
                 }
@@ -390,6 +389,34 @@ impl LazyRemoteExecServerClient {
             )))
         })
     }
+}
+
+/// A fresh handshake can be checked on demand for an unchanged host-owned
+/// loopback route. Its bearer is not evidence that the old session survived.
+fn is_authenticated_loopback(transport: &ExecServerTransportParams) -> bool {
+    let ExecServerTransportParams::WebSocketUrl {
+        websocket_url,
+        http_headers,
+        ..
+    } = transport
+    else {
+        return false;
+    };
+    let Ok(url) = url::Url::parse(websocket_url) else {
+        return false;
+    };
+    let loopback = match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    };
+    loopback
+        && matches!(url.scheme(), "ws" | "wss")
+        && http_headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .is_some_and(|token| !token.is_empty() && !token.contains(char::is_whitespace))
 }
 
 fn retry_startup_transport(result: &ConnectionResult) -> bool {
