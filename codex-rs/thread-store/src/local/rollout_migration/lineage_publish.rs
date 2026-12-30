@@ -68,7 +68,7 @@ pub(super) async fn verify_published_lineage_targets(
     Ok(())
 }
 
-async fn publish_one_target(
+pub(super) async fn publish_one_target(
     target: &mut LineageMigrationJournalTarget,
     codex_home: &Path,
     review_input: bool,

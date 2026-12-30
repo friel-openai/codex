@@ -891,12 +891,645 @@ async fn resumed_root_reuses_retained_agent_control() {
     });
 
     let (selected, lifecycle_mutation) = manager
-        .agent_control_for_initial_history(&config, &history)
+        .agent_control_for_initial_history(&config, &history, /*share_root*/ false)
         .await
         .expect("select retained root control");
 
     assert!(selected.shares_current_agent_registry(&retained));
     assert!(lifecycle_mutation.is_some());
+}
+
+fn cold_root_resume_options(config: &Config, thread_id: ThreadId) -> StartThreadOptions {
+    StartThreadOptions {
+        initial_history: InitialHistory::Resumed(ResumedHistory {
+            conversation_id: thread_id,
+            history_revision: None,
+            history: Arc::new(vec![RolloutItem::SessionMeta(Box::new(SessionMetaLine {
+                meta: SessionMeta {
+                    id: thread_id,
+                    session_id: thread_id.into(),
+                    source: SessionSource::VSCode,
+                    ..SessionMeta::default()
+                },
+                git: None,
+            }))]),
+            rollout_path: None,
+        }),
+        environments: Some(Vec::new()),
+        ..StartThreadOptions::new(config.clone())
+    }
+}
+
+fn root_resume_owners(manager: &ThreadManager, thread_id: ThreadId) -> usize {
+    manager
+        .state
+        .root_resume_locks
+        .lock()
+        .expect("root resume locks")
+        .get(&thread_id)
+        .map_or(0, |entry| entry.users)
+}
+
+#[tokio::test]
+async fn root_resume_sharing_requires_unambiguous_owned_metadata() {
+    let (_home, config, manager) = startup_fixture().await;
+    let id = ThreadId::new();
+    let mut options = cold_root_resume_options(&config, id);
+    assert!(manager.shareable_root_resume(&options));
+
+    options.attached_thread = true;
+    assert!(!manager.shareable_root_resume(&options));
+    options.attached_thread = false;
+    options.session_source = Some(SessionSource::Unknown);
+    assert!(!manager.shareable_root_resume(&options));
+    options.session_source = None;
+    let InitialHistory::Resumed(history) = &mut options.initial_history else {
+        panic!("expected resumed history");
+    };
+    let items = Arc::make_mut(&mut history.history);
+    let RolloutItem::SessionMeta(line) = &mut items[0] else {
+        panic!("expected session metadata");
+    };
+    line.meta.parent_thread_id = Some(ThreadId::new());
+    assert!(!manager.shareable_root_resume(&options));
+    let InitialHistory::Resumed(history) = &mut options.initial_history else {
+        unreachable!();
+    };
+    let RolloutItem::SessionMeta(line) = &mut Arc::make_mut(&mut history.history)[0] else {
+        unreachable!();
+    };
+    line.meta.parent_thread_id = None;
+    line.meta.attached_thread = true;
+    assert!(!manager.shareable_root_resume(&options));
+    let InitialHistory::Resumed(history) = &mut options.initial_history else {
+        unreachable!();
+    };
+    let RolloutItem::SessionMeta(line) = &mut Arc::make_mut(&mut history.history)[0] else {
+        unreachable!();
+    };
+    line.meta.attached_thread = false;
+    line.meta.subagent_history_start_ordinal = Some(1);
+    assert!(!manager.shareable_root_resume(&options));
+    let InitialHistory::Resumed(history) = &mut options.initial_history else {
+        unreachable!();
+    };
+    let RolloutItem::SessionMeta(line) = &mut Arc::make_mut(&mut history.history)[0] else {
+        unreachable!();
+    };
+    line.meta.subagent_history_start_ordinal = None;
+    line.meta.id = ThreadId::new();
+    assert!(!manager.shareable_root_resume(&options));
+
+    let mut options = cold_root_resume_options(&config, id);
+    let InitialHistory::Resumed(history) = &mut options.initial_history else {
+        unreachable!();
+    };
+    Arc::make_mut(&mut history.history).clear();
+    assert!(!manager.shareable_root_resume(&options));
+
+    let mut options = cold_root_resume_options(&config, id);
+    let InitialHistory::Resumed(history) = &mut options.initial_history else {
+        unreachable!();
+    };
+    let items = Arc::make_mut(&mut history.history);
+    let RolloutItem::SessionMeta(line) = &items[0] else {
+        unreachable!();
+    };
+    let mut foreign = line.clone();
+    foreign.meta.id = ThreadId::new();
+    items.push(RolloutItem::SessionMeta(foreign));
+    assert!(!manager.shareable_root_resume(&options));
+
+    let mut options = cold_root_resume_options(&config, id);
+    let InitialHistory::Resumed(history) = &mut options.initial_history else {
+        unreachable!();
+    };
+    let RolloutItem::SessionMeta(line) = &mut Arc::make_mut(&mut history.history)[0] else {
+        unreachable!();
+    };
+    line.meta.forked_from_id = Some(ThreadId::new());
+    assert!(!manager.shareable_root_resume(&options));
+
+    let manager = manager.with_agent_control_factory(|_| async {
+        Err(CodexErr::UnsupportedOperation("test factory".to_string()))
+    });
+    assert!(!manager.shareable_root_resume(&cold_root_resume_options(&config, id)));
+}
+
+#[tokio::test]
+async fn retained_root_registry_upgrades_to_exclusive_lifecycle_admission() {
+    let (_home, config, manager) = startup_fixture().await;
+    let id = ThreadId::new();
+    let retained = manager.agent_control_for_config(&config);
+    retained.register_session_root(id, /*current_parent_thread_id*/ None);
+    manager
+        .state
+        .retained_agent_controls
+        .lock()
+        .expect("retained controls")
+        .insert(id, retained.clone());
+    let history = cold_root_resume_options(&config, id).initial_history;
+    let reader = manager.state.lifecycle_mutation.read().await;
+    let mut selection =
+        Box::pin(manager.agent_control_for_initial_history(&config, &history, /*share_root*/ true));
+    assert!(futures::poll!(selection.as_mut()).is_pending());
+    assert!(manager.state.lifecycle_mutation.try_read().is_err());
+    drop(reader);
+    let std::task::Poll::Ready(Ok((selected, Some(guard)))) = futures::poll!(selection.as_mut())
+    else {
+        panic!("retained registry did not acquire exclusive admission");
+    };
+    assert!(selected.shares_current_agent_registry(&retained));
+    assert!(matches!(&guard, RootResumeGuard::Exclusive { .. }));
+    assert!(manager.state.lifecycle_mutation.try_read().is_err());
+    drop(guard);
+}
+
+#[tokio::test]
+async fn bounded_root_startup_readers_wait_behind_a_queued_writer() {
+    let (_home, config, manager) = startup_fixture().await;
+    let mut readers = Vec::new();
+    for _ in 0..MAX_CONCURRENT_ROOT_RESUMES {
+        let history = cold_root_resume_options(&config, ThreadId::new()).initial_history;
+        let (_, guard) = manager
+            .agent_control_for_initial_history(&config, &history, /*share_root*/ true)
+            .await
+            .expect("acquire root reader");
+        readers.push(guard.expect("root guard"));
+    }
+    let mut writer = Box::pin(manager.state.lock_lifecycle_mutation());
+    assert!(futures::poll!(writer.as_mut()).is_pending());
+    let late_history = cold_root_resume_options(&config, ThreadId::new()).initial_history;
+    let mut late = Box::pin(manager.agent_control_for_initial_history(
+        &config,
+        &late_history,
+        /*share_root*/ true,
+    ));
+    assert!(futures::poll!(late.as_mut()).is_pending());
+    drop(readers);
+    assert!(futures::poll!(late.as_mut()).is_pending());
+    let std::task::Poll::Ready(writer) = futures::poll!(writer.as_mut()) else {
+        panic!("queued writer did not acquire before the later root");
+    };
+    assert!(futures::poll!(late.as_mut()).is_pending());
+    let cancelled_id = ThreadId::new();
+    let cancelled_history = cold_root_resume_options(&config, cancelled_id).initial_history;
+    let mut cancelled = Box::pin(manager.agent_control_for_initial_history(
+        &config,
+        &cancelled_history,
+        /*share_root*/ true,
+    ));
+    assert!(futures::poll!(cancelled.as_mut()).is_pending());
+    assert_eq!(root_resume_owners(&manager, cancelled_id), 1);
+    drop(cancelled);
+    assert_eq!(root_resume_owners(&manager, cancelled_id), 0);
+    drop(writer);
+    let std::task::Poll::Ready(Ok((_, Some(late_guard)))) = futures::poll!(late.as_mut()) else {
+        panic!("later root did not acquire after the writer");
+    };
+    drop(late_guard);
+}
+
+#[tokio::test]
+async fn same_root_selection_waits_while_unrelated_root_can_share() {
+    let temp_dir = tempdir().expect("tempdir");
+    let mut config = test_config().await;
+    config.codex_home = temp_dir.path().join("codex-home").abs();
+    config.cwd = config.codex_home.abs();
+    std::fs::create_dir_all(&config.codex_home).expect("create codex home");
+    let manager = ThreadManager::with_models_provider_and_home_for_tests(
+        CodexAuth::from_api_key("dummy"),
+        config.model_provider.clone(),
+        config.codex_home.to_path_buf(),
+        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+    );
+    let first_id = ThreadId::new();
+    let other_id = ThreadId::new();
+    assert_ne!(first_id, other_id);
+
+    // A resumed startup reaches this map only after it has selected its registry
+    // under lifecycle_mutation. Holding the map makes that point deterministic.
+    let threads = manager.state.threads.write().await;
+    let mut first = Box::pin(manager.start_thread(cold_root_resume_options(&config, first_id)));
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    assert!(manager.state.lifecycle_mutation.try_write().is_err());
+
+    let same_history = cold_root_resume_options(&config, first_id).initial_history;
+    let other_history = cold_root_resume_options(&config, other_id).initial_history;
+    let mut same = Box::pin(manager.agent_control_for_initial_history(
+        &config,
+        &same_history,
+        /*share_root*/ true,
+    ));
+    assert!(futures::poll!(same.as_mut()).is_pending());
+    let mut other = Box::pin(manager.agent_control_for_initial_history(
+        &config,
+        &other_history,
+        /*share_root*/ true,
+    ));
+    let std::task::Poll::Ready(Ok((_, Some(other_guard)))) = futures::poll!(other.as_mut()) else {
+        panic!("unrelated registry selection did not share lifecycle admission");
+    };
+    drop(other_guard);
+
+    drop(first);
+    let std::task::Poll::Ready(Ok((_, Some(same_guard)))) = futures::poll!(same.as_mut()) else {
+        panic!("queued same-ID registry selection did not acquire the lifecycle mutex");
+    };
+    drop(same_guard);
+    assert!(manager.state.lifecycle_mutation.try_write().is_ok());
+    drop(threads);
+}
+
+#[tokio::test]
+async fn cold_root_resume_respects_queued_eviction_and_membership_fence() {
+    let temp_dir = tempdir().expect("tempdir");
+    let mut config = test_config().await;
+    config.codex_home = temp_dir.path().join("codex-home").abs();
+    config.cwd = config.codex_home.abs();
+    std::fs::create_dir_all(&config.codex_home).expect("create codex home");
+    let manager = ThreadManager::with_models_provider_and_home_for_tests(
+        CodexAuth::from_api_key("dummy"),
+        config.model_provider.clone(),
+        config.codex_home.to_path_buf(),
+        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+    );
+    let first_id = ThreadId::new();
+    let other_id = ThreadId::new();
+    assert_ne!(first_id, other_id);
+
+    let threads = manager.state.threads.write().await;
+    let mut first = Box::pin(manager.start_thread(cold_root_resume_options(&config, first_id)));
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    assert!(manager.state.lifecycle_mutation.try_write().is_err());
+    let mut eviction = Box::pin(manager.prepare_current_agent_membership_eviction(first_id));
+    assert!(futures::poll!(eviction.as_mut()).is_pending());
+    let mut other = Box::pin(manager.start_thread(cold_root_resume_options(&config, other_id)));
+    assert!(futures::poll!(other.as_mut()).is_pending());
+
+    drop(first);
+    assert!(futures::poll!(other.as_mut()).is_pending());
+    assert!(futures::poll!(eviction.as_mut()).is_pending());
+    drop(threads);
+    let std::task::Poll::Ready(eviction) = futures::poll!(eviction.as_mut()) else {
+        panic!("queued eviction did not acquire the lifecycle mutex before the later resume");
+    };
+    let eviction = eviction.expect("prepare membership eviction");
+
+    let threads = manager.state.threads.write().await;
+    assert!(futures::poll!(other.as_mut()).is_pending());
+    assert!(manager.state.lifecycle_mutation.try_write().is_err());
+    drop(other);
+    let rejected = manager
+        .start_thread(cold_root_resume_options(&config, first_id))
+        .await;
+    assert!(matches!(
+        &rejected,
+        Err(error) if matches!(error.details(), CodexErrorDetails::UnsupportedOperation(_))
+    ));
+    drop(eviction);
+    let mut retry = Box::pin(manager.start_thread(cold_root_resume_options(&config, first_id)));
+    assert!(futures::poll!(retry.as_mut()).is_pending());
+    assert!(manager.state.lifecycle_mutation.try_write().is_err());
+    drop(retry);
+    assert!(manager.state.lifecycle_mutation.try_write().is_ok());
+    drop(threads);
+}
+
+async fn saved_cold_root_history(manager: &ThreadManager, config: &Config) -> InitialHistory {
+    let source = Box::pin(manager.start_thread(StartThreadOptions {
+        environments: Some(Vec::new()),
+        ..StartThreadOptions::new(config.clone())
+    }))
+    .await
+    .expect("start source root");
+    source.thread.ensure_rollout_materialized().await;
+    source
+        .thread
+        .flush_rollout()
+        .await
+        .expect("flush source root");
+    let path = source.thread.rollout_path().expect("source root rollout");
+    source
+        .thread
+        .shutdown_and_wait()
+        .await
+        .expect("shutdown source root");
+    manager.remove_thread(&source.thread_id).await;
+    RolloutRecorder::get_rollout_history(&path)
+        .await
+        .expect("read source root history")
+}
+
+#[tokio::test]
+async fn unrelated_root_completes_during_paused_startup_and_same_id_reuses_runtime() {
+    let (_home, config, manager) = startup_fixture().await;
+    let first_history = saved_cold_root_history(&manager, &config).await;
+    let other_history = saved_cold_root_history(&manager, &config).await;
+    let InitialHistory::Resumed(first_saved) = &first_history else {
+        panic!("first source is not resumed history");
+    };
+    let first_id = first_saved.conversation_id;
+    let options = |history| StartThreadOptions {
+        initial_history: history,
+        environments: Some(Vec::new()),
+        ..StartThreadOptions::new(config.clone())
+    };
+    assert!(manager.shareable_root_resume(&options(first_history.clone())));
+    assert!(manager.shareable_root_resume(&options(other_history.clone())));
+    let pause = Arc::new(RootStartupPause::default());
+    manager
+        .state
+        .root_startup_pauses
+        .lock()
+        .expect("startup pauses")
+        .insert(first_id, Arc::clone(&pause));
+    let mut first = Box::pin(manager.start_thread(options(first_history.clone())));
+    tokio::select! {
+        result = &mut first => panic!("first startup did not pause: {}", result.is_ok()),
+        result = tokio::time::timeout(Duration::from_secs(30), pause.reached.notified()) => {
+            result.expect("first startup did not reach the pause");
+        }
+    }
+    let mut same = Box::pin(manager.start_thread(options(first_history.clone())));
+    assert!(futures::poll!(same.as_mut()).is_pending());
+    assert_eq!(root_resume_owners(&manager, first_id), 2);
+    drop(same);
+    assert_eq!(root_resume_owners(&manager, first_id), 1);
+    let mut same = Box::pin(manager.start_thread(options(first_history)));
+    assert!(futures::poll!(same.as_mut()).is_pending());
+    assert_eq!(root_resume_owners(&manager, first_id), 2);
+    let other = tokio::time::timeout(
+        Duration::from_secs(30),
+        Box::pin(manager.start_thread(options(other_history))),
+    )
+    .await
+    .expect("unrelated root waited for paused startup")
+    .expect("resume unrelated root");
+    assert!(futures::poll!(same.as_mut()).is_pending());
+    assert!(futures::poll!(first.as_mut()).is_pending());
+
+    pause.release.notify_one();
+    let first = tokio::time::timeout(Duration::from_secs(30), &mut first)
+        .await
+        .expect("first root timed out after release")
+        .expect("resume first root");
+    let same = tokio::time::timeout(Duration::from_secs(30), &mut same)
+        .await
+        .expect("same-ID resume timed out")
+        .expect("resume same root");
+    assert!(Arc::ptr_eq(&first.thread, &same.thread));
+    assert_eq!(root_resume_owners(&manager, first_id), 0);
+    first
+        .thread
+        .shutdown_and_wait()
+        .await
+        .expect("shutdown first");
+    other
+        .thread
+        .shutdown_and_wait()
+        .await
+        .expect("shutdown other");
+}
+
+#[tokio::test]
+async fn cancelling_paused_root_releases_same_id_reservation() {
+    let (_home, config, manager) = startup_fixture().await;
+    let history = saved_cold_root_history(&manager, &config).await;
+    let InitialHistory::Resumed(saved) = &history else {
+        panic!("source is not resumed history");
+    };
+    let id = saved.conversation_id;
+    let options = |history| StartThreadOptions {
+        initial_history: history,
+        environments: Some(Vec::new()),
+        ..StartThreadOptions::new(config.clone())
+    };
+    assert!(manager.shareable_root_resume(&options(history.clone())));
+    let pause = Arc::new(RootStartupPause::default());
+    manager
+        .state
+        .root_startup_pauses
+        .lock()
+        .expect("startup pauses")
+        .insert(id, Arc::clone(&pause));
+    let mut first = Box::pin(manager.start_thread(options(history.clone())));
+    tokio::select! {
+        result = &mut first => panic!("first startup did not pause: {}", result.is_ok()),
+        result = tokio::time::timeout(Duration::from_secs(30), pause.reached.notified()) => {
+            result.expect("first startup did not reach the pause");
+        }
+    }
+    let mut same = Box::pin(manager.start_thread(options(history)));
+    assert!(futures::poll!(same.as_mut()).is_pending());
+    assert_eq!(root_resume_owners(&manager, id), 2);
+    manager
+        .state
+        .root_startup_pauses
+        .lock()
+        .expect("startup pauses")
+        .remove(&id);
+    drop(first);
+    assert_eq!(root_resume_owners(&manager, id), 1);
+    let resumed = tokio::time::timeout(Duration::from_secs(30), &mut same)
+        .await
+        .expect("same-ID retry waited after cancellation")
+        .expect("resume after cancellation");
+    assert_eq!(root_resume_owners(&manager, id), 0);
+    resumed
+        .thread
+        .shutdown_and_wait()
+        .await
+        .expect("shutdown resumed root");
+}
+
+#[tokio::test]
+async fn queued_eviction_precedes_later_root_and_fences_archive_and_delete() {
+    for archive in [true, false] {
+        let (_home, config, manager) = startup_fixture().await;
+        let first_history = saved_cold_root_history(&manager, &config).await;
+        let other_history = saved_cold_root_history(&manager, &config).await;
+        let InitialHistory::Resumed(first_saved) = &first_history else {
+            panic!("first source is not resumed history");
+        };
+        let first_id = first_saved.conversation_id;
+        let first_path = first_saved
+            .rollout_path
+            .clone()
+            .expect("first rollout path");
+        let InitialHistory::Resumed(other_saved) = &other_history else {
+            panic!("other source is not resumed history");
+        };
+        let other_id = other_saved.conversation_id;
+        let options = |history| StartThreadOptions {
+            initial_history: history,
+            environments: Some(Vec::new()),
+            ..StartThreadOptions::new(config.clone())
+        };
+        assert!(manager.shareable_root_resume(&options(first_history.clone())));
+        assert!(manager.shareable_root_resume(&options(other_history.clone())));
+        let pause = Arc::new(RootStartupPause::default());
+        manager
+            .state
+            .root_startup_pauses
+            .lock()
+            .expect("startup pauses")
+            .insert(first_id, Arc::clone(&pause));
+        let mut first = Box::pin(manager.start_thread(options(first_history.clone())));
+        tokio::select! {
+            result = &mut first => panic!("first startup did not pause: {}", result.is_ok()),
+            result = tokio::time::timeout(Duration::from_secs(30), pause.reached.notified()) => {
+                result.expect("first startup did not reach the pause");
+            }
+        }
+        let mut eviction = Box::pin(manager.prepare_current_agent_membership_eviction(first_id));
+        assert!(futures::poll!(eviction.as_mut()).is_pending());
+        let mut other = Box::pin(manager.start_thread(options(other_history)));
+        assert!(futures::poll!(other.as_mut()).is_pending());
+        assert_eq!(root_resume_owners(&manager, other_id), 1);
+        assert!(manager.state.lifecycle_mutation.try_read().is_err());
+        pause.release.notify_one();
+        let first = tokio::time::timeout(Duration::from_secs(30), &mut first)
+            .await
+            .expect("first root timed out")
+            .expect("resume first root");
+        assert!(futures::poll!(other.as_mut()).is_pending());
+        let eviction = tokio::time::timeout(Duration::from_secs(30), &mut eviction)
+            .await
+            .expect("queued eviction timed out")
+            .expect("capture membership eviction");
+        assert!(eviction.candidate_thread_ids().contains(&first_id));
+        let other = tokio::time::timeout(Duration::from_secs(30), &mut other)
+            .await
+            .expect("unrelated root timed out after eviction capture")
+            .expect("resume unrelated root");
+        let rejected = manager.start_thread(options(first_history)).await;
+        assert!(matches!(
+            &rejected,
+            Err(error) if matches!(error.details(), CodexErrorDetails::UnsupportedOperation(_))
+        ));
+        first
+            .thread
+            .shutdown_and_wait()
+            .await
+            .expect("shutdown first");
+        manager.remove_thread(&first_id).await;
+        if archive {
+            manager
+                .state
+                .thread_store
+                .archive_thread(codex_thread_store::ArchiveThreadParams {
+                    thread_id: first_id,
+                })
+                .await
+                .expect("archive fenced root");
+            let archived = config
+                .codex_home
+                .join(codex_rollout::ARCHIVED_SESSIONS_SUBDIR)
+                .join(first_path.file_name().expect("rollout filename"));
+            assert!(archived.exists());
+        } else {
+            manager
+                .state
+                .thread_store
+                .delete_thread(DeleteThreadParams {
+                    thread_id: first_id,
+                })
+                .await
+                .expect("delete fenced root");
+        }
+        assert!(!first_path.exists());
+        eviction.evict_exact(&[first_id]).await.expect("evict root");
+        other
+            .thread
+            .shutdown_and_wait()
+            .await
+            .expect("shutdown other");
+    }
+}
+
+#[tokio::test]
+async fn completed_cold_roots_preserve_same_id_and_queued_eviction_order() {
+    let temp_dir = tempdir().expect("tempdir");
+    let mut config = test_config().await;
+    config.codex_home = temp_dir.path().join("codex-home").abs();
+    config.cwd = config.codex_home.abs();
+    std::fs::create_dir_all(&config.codex_home).expect("create codex home");
+    let manager = ThreadManager::with_models_provider_and_home_for_tests(
+        CodexAuth::from_api_key("dummy"),
+        config.model_provider.clone(),
+        config.codex_home.to_path_buf(),
+        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+    );
+    let first_history = saved_cold_root_history(&manager, &config).await;
+    let other_history = saved_cold_root_history(&manager, &config).await;
+    let InitialHistory::Resumed(first_saved) = &first_history else {
+        panic!("first source is not resumed history");
+    };
+    let first_id = first_saved.conversation_id;
+    let InitialHistory::Resumed(other_saved) = &other_history else {
+        panic!("other source is not resumed history");
+    };
+    let other_id = other_saved.conversation_id;
+    assert_ne!(first_id, other_id);
+    let options = |history| StartThreadOptions {
+        initial_history: history,
+        environments: Some(Vec::new()),
+        ..StartThreadOptions::new(config.clone())
+    };
+
+    let threads = manager.state.threads.write().await;
+    let mut first = Box::pin(manager.start_thread(options(first_history.clone())));
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    assert!(manager.state.lifecycle_mutation.try_write().is_err());
+    let mut same = Box::pin(manager.start_thread(options(first_history.clone())));
+    assert!(futures::poll!(same.as_mut()).is_pending());
+    let mut eviction = Box::pin(manager.prepare_current_agent_membership_eviction(first_id));
+    assert!(futures::poll!(eviction.as_mut()).is_pending());
+    let mut other = Box::pin(manager.start_thread(options(other_history)));
+    assert!(futures::poll!(other.as_mut()).is_pending());
+    drop(threads);
+
+    let first = tokio::time::timeout(Duration::from_secs(30), &mut first)
+        .await
+        .expect("first root startup timed out")
+        .expect("resume first root");
+    assert_eq!(first.thread_id, first_id);
+    assert!(futures::poll!(other.as_mut()).is_pending());
+    let eviction = tokio::time::timeout(Duration::from_secs(30), &mut eviction)
+        .await
+        .expect("queued eviction timed out")
+        .expect("capture membership eviction");
+    assert!(eviction.candidate_thread_ids().contains(&first_id));
+    let other = tokio::time::timeout(Duration::from_secs(30), &mut other)
+        .await
+        .expect("unrelated root startup timed out")
+        .expect("resume unrelated root");
+    assert_eq!(other.thread_id, other_id);
+
+    let rejected = tokio::time::timeout(Duration::from_secs(30), &mut same)
+        .await
+        .expect("same-ID resume timed out behind eviction");
+    assert!(matches!(
+        &rejected,
+        Err(error) if matches!(error.details(), CodexErrorDetails::UnsupportedOperation(_))
+    ));
+    drop(eviction);
+    let after_fence = manager
+        .start_thread(options(first_history))
+        .await
+        .expect("resume after eviction fence is released");
+    assert!(Arc::ptr_eq(&first.thread, &after_fence.thread));
+    first
+        .thread
+        .shutdown_and_wait()
+        .await
+        .expect("shutdown first root");
+    other
+        .thread
+        .shutdown_and_wait()
+        .await
+        .expect("shutdown other root");
 }
 
 #[tokio::test]

@@ -613,7 +613,7 @@ async fn write_lineage_migration_journal_owned(
     };
     let introduces_pins = previous.as_ref().is_none_or(|previous| {
         previous.selected_thread_id != journal.selected_thread_id
-            || super::archive_gate::pins(previous) != super::archive_gate::pins(journal)
+            || !super::archive_gate::same_pins(previous, journal)
     });
     let publication_guard = if introduces_pins {
         let home = path
@@ -721,6 +721,48 @@ pub(super) fn parse_lineage_migration_journal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_pins_matches_set_semantics_for_order_duplicates_and_changes() {
+        let id = ThreadId::new();
+        let target = |path: &str| LineageMigrationJournalTarget {
+            thread_id: id,
+            rollout_id: id,
+            segment_id: None,
+            path: PathBuf::from(path),
+            selected: false,
+            predecessor_segment_id: None,
+            staged_path: None,
+            start_ordinal: None,
+            end_ordinal_exclusive: None,
+            byte_count: None,
+            record_count: None,
+            sha256: None,
+            published_sha256: None,
+        };
+        let journal = LineageMigrationJournal {
+            version: LINEAGE_MIGRATION_JOURNAL_VERSION,
+            reuse_native_prefixes: false,
+            replay_native_rollbacks: false,
+            selected_thread_id: id,
+            selected_source_rollout_id: id,
+            phase: LineageMigrationPhase::Planned,
+            sources: Vec::new(),
+            authentication_sources: Vec::new(),
+            history_bases: Vec::new(),
+            reference_dependencies: Vec::new(),
+            targets: vec![target("a"), target("b")],
+            review_input_target: None,
+        };
+        let mut changed = journal.clone();
+        assert!(super::super::archive_gate::same_pins(&journal, &changed));
+        changed.targets.reverse();
+        assert!(super::super::archive_gate::same_pins(&journal, &changed));
+        changed.targets.push(target("a"));
+        assert!(super::super::archive_gate::same_pins(&journal, &changed));
+        changed.targets[0].path = PathBuf::from("c");
+        assert!(!super::super::archive_gate::same_pins(&journal, &changed));
+    }
 
     #[test]
     fn review_input_metadata_requires_all_staged_fields_or_none() {
