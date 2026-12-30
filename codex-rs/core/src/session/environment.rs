@@ -174,6 +174,75 @@ pub(super) fn ensure_configs_stay_owner_provided(
     Ok(())
 }
 
+/// A roster echo with one new worker directory does not request any new
+/// authority. Keep every rejection; replace just that worker's verifier.
+fn update_secondary_directory(
+    current: &SessionConfiguration,
+    updates: &SessionSettingsUpdate,
+    requested: &TurnEnvironmentSelections,
+) -> Option<ConstraintResult<SessionConfiguration>> {
+    let (primary, secondaries) = current.environments.split_first()?;
+    let (requested_primary, next) = requested.environments.split_first()?;
+    if primary.environment_id != LOCAL_ENVIRONMENT_ID
+        || primary.config != EnvironmentConfigState::FromThread
+        || primary != requested_primary
+        || current.cwd() != &requested.legacy_fallback_cwd
+        || secondaries.len() != next.len()
+        || requested.implicit_selection
+        || updates.preserve_secondary_workspaces
+        || updates.retain_default_secondaries
+        || updates.permission_profile.is_some()
+        || updates.sandbox_policy.is_some()
+        || updates
+            .runtime_workspace_roots
+            .as_ref()
+            .is_some_and(|roots| roots != &current.runtime_workspace_roots)
+    {
+        return None;
+    }
+    let mut changed = None;
+    for (index, (old, new)) in secondaries.iter().zip(next).enumerate() {
+        if old.environment_id != new.environment_id
+            || old.workspace_roots != new.workspace_roots
+            || old.selected_capability_roots != new.selected_capability_roots
+            || new.config != EnvironmentConfigState::FromThread
+            || !matches!(
+                old.config,
+                EnvironmentConfigState::FromThread | EnvironmentConfigState::StartupUnavailable
+            )
+        {
+            return None;
+        }
+        if old.cwd != new.cwd {
+            if changed.is_some() || old.config != EnvironmentConfigState::StartupUnavailable {
+                return None;
+            }
+            changed = Some(index);
+        }
+    }
+    let index = changed?;
+    let mut staged = current.clone();
+    let default = staged
+        .default_secondary_environments
+        .iter_mut()
+        .find(|entry| entry.matches_saved_selection(&secondaries[index]))?;
+    *default = default.with_discovery_directory(&next[index].cwd)?;
+    staged.environments[index + 1].cwd = next[index].cwd.clone();
+    let adjusted = SessionSettingsUpdate {
+        environments: Some(TurnEnvironmentSelections {
+            legacy_fallback_cwd: requested.legacy_fallback_cwd.clone(),
+            environments: staged.environments.clone(),
+            implicit_selection: current.implicit_environment_selection,
+        }),
+        retain_default_secondaries: true,
+        ..updates.clone()
+    };
+    Some(
+        ensure_configs_stay_owner_provided(&current.environments, &staged.environments)
+            .and_then(|()| staged.apply(&adjusted, &current.environments)),
+    )
+}
+
 fn update_local_workspace(
     current: &SessionConfiguration,
     requested: &TurnEnvironmentSelections,
@@ -571,6 +640,9 @@ impl Session {
             updates
         };
         if let Some(environments) = &updates.environments {
+            if let Some(result) = update_secondary_directory(current, updates, environments) {
+                return result;
+            }
             ensure_configs_stay_owner_provided(current_environments, &environments.environments)?;
         }
 
