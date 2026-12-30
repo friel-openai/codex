@@ -14,6 +14,7 @@ use codex_app_server_protocol::ThreadHistoryBuilder;
 use codex_app_server_protocol::ThreadHistoryChangeSet;
 use codex_app_server_protocol::project_rollout_line;
 use codex_protocol::ThreadId;
+use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_rollout::RolloutItem;
@@ -395,6 +396,7 @@ async fn materialize_legacy_to_sqlite_inner(
                     };
                     projections.push(RolloutProjectionStep::Line(Box::new(
                         ProjectedRolloutLine {
+                            verifiable: false,
                             ordinal: next_rollout_ordinal,
                             start_byte_offset,
                             end_byte_offset: next_offset,

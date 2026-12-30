@@ -13,6 +13,7 @@ use super::super::rollout_lineage::HistoryPageWalk;
 use super::super::rollout_lineage::RolloutLineage;
 use super::super::rollout_lineage::RolloutLineageSegment;
 use super::super::rollout_lineage::WalkStep;
+use super::TurnReadOptions;
 use super::projection_certificate::certified_item_lower_bound;
 use super::read::CursorScope;
 use super::read::HistoryCursor;
@@ -101,12 +102,16 @@ pub(super) async fn certified_resume_backwards_cursors(
     let lineage = certified_root_lineage(&walk, params.thread_id);
     let turns = page_turn_rows_with_connection(
         &mut transaction,
-        params.thread_id,
         &lineage,
-        None,
-        1,
-        SortDirection::Desc,
-        StoredTurnItemsView::NotLoaded,
+        &ListTurnsParams {
+            thread_id: params.thread_id,
+            include_archived: params.include_archived,
+            cursor: None,
+            page_size: 1,
+            sort_direction: SortDirection::Desc,
+            items_view: StoredTurnItemsView::NotLoaded,
+        },
+        TurnReadOptions::default(),
     )
     .await?;
     let items = page_item_rows_with_connection(&mut transaction, &lineage, params).await?;
@@ -121,6 +126,7 @@ pub(super) async fn certified_resume_backwards_cursors(
 pub(super) async fn page_certified_single_owner_turn_rows(
     store: &super::super::LocalThreadStore,
     params: &crate::ListTurnsParams,
+    options: TurnReadOptions<'_>,
 ) -> ThreadStoreResult<Option<LazyPage<StoredTurnRow>>> {
     let walk = HistoryPageWalk::new(store, params.thread_id).await?;
     let pool = store.thread_history_db().await?;
@@ -153,16 +159,7 @@ pub(super) async fn page_certified_single_owner_turn_rows(
         ));
     }
     let lineage = certified_root_lineage(&walk, params.thread_id);
-    let page = page_turn_rows_with_connection(
-        &mut transaction,
-        params.thread_id,
-        &lineage,
-        params.cursor.as_deref(),
-        params.page_size,
-        params.sort_direction,
-        params.items_view,
-    )
-    .await?;
+    let page = page_turn_rows_with_connection(&mut transaction, &lineage, params, options).await?;
     if matches!(params.items_view, StoredTurnItemsView::Summary)
         && page.rows.iter().any(|turn| {
             matches!(turn.status, StoredTurnStatus::Interrupted)
@@ -335,6 +332,7 @@ pub(super) async fn page_lazy_turn_rows(
     cursor_text: Option<&str>,
     page_size: usize,
     items_view: StoredTurnItemsView,
+    options: TurnReadOptions<'_>,
     require_lookahead: bool,
 ) -> ThreadStoreResult<LazyPage<StoredTurnRow>> {
     // Resume needs only the newest backwards cursor, not a next-page cursor.
@@ -378,17 +376,23 @@ pub(super) async fn page_lazy_turn_rows(
         let remaining = page_size + 1 - rows.len();
         let page = page_turn_rows(
             pool,
-            requested_thread_id,
             &lineage,
-            segment_cursor.as_deref(),
-            remaining,
-            SortDirection::Desc,
-            items_view,
+            &ListTurnsParams {
+                thread_id: requested_thread_id,
+                include_archived: true,
+                cursor: segment_cursor,
+                page_size: remaining,
+                sort_direction: SortDirection::Desc,
+                items_view,
+            },
+            options,
         )
         .await?;
         queried_segment = true;
         rows.extend(page.rows);
-        if rows.len() > page_size || (!require_lookahead && !rows.is_empty()) {
+        if rows.len() > page_size
+            || ((!require_lookahead || options.turn_id.is_some()) && !rows.is_empty())
+        {
             break;
         }
     }
@@ -741,39 +745,60 @@ pub(super) async fn read_history_head_from_segments(
 
 pub(super) async fn page_turn_rows(
     pool: &sqlx::SqlitePool,
-    requested_thread_id: ThreadId,
     lineage: &RolloutLineage,
-    cursor: Option<&str>,
-    page_size: usize,
-    direction: SortDirection,
-    items_view: StoredTurnItemsView,
+    params: &ListTurnsParams,
+    options: TurnReadOptions<'_>,
 ) -> ThreadStoreResult<SegmentPage<StoredTurnRow>> {
     let mut connection = pool.acquire().await.map_err(thread_history_error)?;
-    page_turn_rows_with_connection(
-        &mut connection,
-        requested_thread_id,
-        lineage,
-        cursor,
-        page_size,
-        direction,
-        items_view,
-    )
-    .await
+    page_turn_rows_with_connection(&mut connection, lineage, params, options).await
+}
+
+/// A certified projection can combine several physical sources into one synthetic segment.
+/// Only expose a metadata position when the physical head itself is standalone.
+async fn standalone_metadata_source(lineage: &RolloutLineage, thread_id: ThreadId) -> bool {
+    let path = lineage.leaf_path();
+    if lineage.segments().len() != 1
+        || lineage.root_rollout_id() != thread_id
+        || path.extension().is_none_or(|ext| ext != "jsonl")
+    {
+        return false;
+    }
+    let Ok(head) = super::super::rollout_lineage::read_native_rollout_head(path).await else {
+        return false;
+    };
+    let meta = &head.session_meta.meta;
+    meta.id == thread_id
+        && head.session_meta_ordinal == Some(0)
+        && head.leading_reference.is_none()
+        && meta.history_base.is_none()
+        && !meta.attached_thread
+        && meta.subagent_history_start_ordinal.is_none()
+        && !matches!(
+            meta.source,
+            codex_protocol::protocol::SessionSource::SubAgent(_)
+        )
 }
 
 async fn page_turn_rows_with_connection(
     connection: &mut sqlx::SqliteConnection,
-    requested_thread_id: ThreadId,
     lineage: &RolloutLineage,
-    cursor: Option<&str>,
-    page_size: usize,
-    direction: SortDirection,
-    items_view: StoredTurnItemsView,
+    params: &ListTurnsParams,
+    options: TurnReadOptions<'_>,
 ) -> ThreadStoreResult<SegmentPage<StoredTurnRow>> {
+    let ListTurnsParams {
+        thread_id: requested_thread_id,
+        page_size,
+        sort_direction: direction,
+        items_view,
+        ..
+    } = *params;
+    let turn_id = options.turn_id;
+    let include_metadata =
+        options.include_sources && standalone_metadata_source(lineage, requested_thread_id).await;
     let ordinal_column = HistoryOrdinalColumn::Rollout;
     let root_rollout_id = lineage.root_rollout_id();
     let cursor = parse_cursor(
-        cursor,
+        params.cursor.as_deref(),
         requested_thread_id,
         lineage.root_rollout_id(),
         CursorScope::Turns,
@@ -952,6 +977,8 @@ pub(super) async fn page_indexed_turn_rows(
         r#"
 SELECT
     turn_id,
+    client_turn_id,
+    NULL AS metadata_position,
     root_turn_id,
     rollout_ordinal,
     status,

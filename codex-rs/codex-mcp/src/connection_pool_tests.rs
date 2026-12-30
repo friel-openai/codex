@@ -1445,6 +1445,7 @@ fn ema_connection_identity_preserves_failed_owner_context() {
     failed_owner.get_or_init(|| {
         Err(StartupOutcomeError::Failed {
             error: "owner account is unavailable".to_string(),
+            http_status: None,
             is_authentication_required: true,
             is_ema_authentication_required: true,
             shutdown: None,
@@ -1486,7 +1487,9 @@ async fn ema_same_owner_refresh_retains_valid_physical_authority() -> anyhow::Re
         &first_route,
         move |router| {
             let mut client = ready_client(router, managed.clone());
-            client.ema_authority = Some(physical_authority.clone());
+            client.ema_auth = Some(crate::ema_auth::EmaConnectionAuth::for_test(
+                physical_authority.clone(),
+            ));
             client
         },
     );
@@ -1527,7 +1530,9 @@ async fn revoked_ema_authority_rejects_reuse_dispatch_and_replacement() -> anyho
         &session_route,
         move |router| {
             let mut client = ready_client(router, managed.clone());
-            client.ema_authority = Some(physical_authority.clone());
+            client.ema_auth = Some(crate::ema_auth::EmaConnectionAuth::for_test(
+                physical_authority.clone(),
+            ));
             client
         },
     );
@@ -2104,7 +2109,7 @@ fn client_with_startup(
 ) -> AsyncManagedClient {
     AsyncManagedClient {
         startup_warning_emitted: None,
-        ema_authority: None,
+        ema_auth: None,
         client,
         is_codex_apps_mcp_server: false,
         server_capabilities: Arc::new(std::sync::Mutex::new(None)),
@@ -2194,6 +2199,7 @@ async fn startup_wait_retries_a_superseded_connection_generation() -> anyhow::Re
                     release_old.notified().await;
                     Err(StartupOutcomeError::Failed {
                         error: "superseded startup".to_string(),
+                        http_status: None,
                         is_authentication_required: false,
                         is_ema_authentication_required: false,
                         shutdown: None,
@@ -2220,6 +2226,7 @@ async fn startup_wait_retries_a_superseded_connection_generation() -> anyhow::Re
                 async {
                     Err(StartupOutcomeError::Failed {
                         error: "current startup".to_string(),
+                        http_status: None,
                         is_authentication_required: false,
                         is_ema_authentication_required: false,
                         shutdown: None,
@@ -2313,6 +2320,7 @@ async fn reconnect_elicitation_uses_the_triggering_session_route() -> anyhow::Re
             reconnect_finished.notify_one();
             Err(StartupOutcomeError::Failed {
                 error: "test reconnect completed".to_string(),
+                http_status: None,
                 is_authentication_required: false,
                 is_ema_authentication_required: false,
                 shutdown: None,
@@ -2323,10 +2331,11 @@ async fn reconnect_elicitation_uses_the_triggering_session_route() -> anyhow::Re
     });
     let async_client = AsyncManagedClient {
         startup_warning_emitted: None,
-        ema_authority: None,
+        ema_auth: None,
         client: async {
             Err(StartupOutcomeError::Failed {
                 error: "initial startup failed".to_string(),
+                http_status: None,
                 is_authentication_required: false,
                 is_ema_authentication_required: false,
                 shutdown: None,
@@ -2403,6 +2412,7 @@ async fn initial_startup_elicitation_uses_the_starting_session_route() -> anyhow
                     .map_err(StartupOutcomeError::from)?;
                     Err(StartupOutcomeError::Failed {
                         error: "test startup completed".to_string(),
+                        http_status: None,
                         is_authentication_required: false,
                         is_ema_authentication_required: false,
                         shutdown: None,
@@ -2936,7 +2946,8 @@ async fn pooled_capture_retains_raw_catalog_snapshot_when_connector_tools_are_fi
     let mut managed = test_managed_client("filtered Apps").await?;
     managed.tool_catalog = Arc::clone(&catalog);
     let codex_home = tempfile::tempdir()?;
-    let cache_context = codex_connectors::ConnectorRuntimeManager::default().context(
+    let cache_context = crate::connection_manager::tests::shared_apps_context(
+        &codex_connectors::ConnectorRuntimeManager::default(),
         codex_home.path().to_path_buf(),
         ConnectorRuntimeContextKey::personal(None, None),
     );
@@ -2986,6 +2997,7 @@ async fn pooled_capture_retains_raw_catalog_snapshot_when_connector_tools_are_fi
             &crate::mcp::tool_plugin_context(&config),
             |tools| tools == raw_tools.as_slice(),
         )
+        .await
         .expect("validate the cached Apps catalog before filtering");
     assert_eq!(cached_visible_tools, visible_tools);
     assert_eq!(
@@ -4113,6 +4125,7 @@ async fn adopted_retirement_pair() -> anyhow::Result<AdoptedRetirementPair> {
                                     .expect("installed fallback before discovery fails");
                                 Err(StartupOutcomeError::Failed {
                                     error: "discovery trial failed".to_owned(),
+                                    http_status: None,
                                     is_authentication_required: false,
                                     is_ema_authentication_required: false,
                                     shutdown: None,
@@ -4430,6 +4443,7 @@ async fn terminal_generations_do_not_enter_request_retirement_recovery() -> anyh
                             if authentication_required {
                                 Err(StartupOutcomeError::Failed {
                                     error: "authentication required".to_owned(),
+                                    http_status: None,
                                     is_authentication_required: true,
                                     is_ema_authentication_required: false,
                                     shutdown: None,

@@ -151,6 +151,7 @@ use crate::rpc::RpcCallError;
 use crate::rpc::RpcCallTimeout;
 use crate::rpc::RpcClient;
 use crate::rpc::RpcDispatchGuard;
+use crate::rpc::SESSION_ALREADY_ATTACHED_ERROR_CODE;
 use crate::rpc_server_requests::MAX_IN_FLIGHT_SERVER_CALLS;
 use codex_http_client::HttpClientFactory;
 
@@ -545,6 +546,9 @@ impl LazyRemoteExecServerClient {
     }
 
     pub(crate) fn readiness_result(&self) -> Option<Result<(), ExecServerError>> {
+        if let Err(error) = self.ensure_not_retired() {
+            return Some(Err(error));
+        }
         if self.is_attachment_bound() {
             return Some(self.check_connected_view());
         }
@@ -706,6 +710,7 @@ impl LazyRemoteExecServerClient {
     }
 
     pub(crate) async fn get(&self) -> Result<ExecServerClient, ExecServerError> {
+        self.ensure_not_retired()?;
         if let Some(client) = &self.bound_client {
             client.check_bound_transport()?;
             return Ok(client.clone());
@@ -1429,9 +1434,13 @@ impl ExecServerClient {
         if self.bound_transport.is_some() {
             // File handles belong to the original RPC, unlike recoverable process IDs.
             let rpc = self.rpc_client_without_recovery()?;
-            return self.map_operation_result(rpc.call_for_cleanup(FS_CLOSE_METHOD, &params).await);
+            return self.map_operation_result(
+                rpc.call_for_cleanup(FS_CLOSE_METHOD, &params, RpcCallTimeout::None)
+                    .await,
+            );
         }
-        self.call_for_cleanup(FS_CLOSE_METHOD, &params).await
+        self.call_for_cleanup(FS_CLOSE_METHOD, &params, RpcCallTimeout::None)
+            .await
     }
 
     pub async fn fs_write_file(
@@ -1956,7 +1965,7 @@ impl ExecServerClient {
             Some(bound) => Arc::clone(&bound.rpc),
             None => self.inner.rpc_client().await?,
         };
-        self.map_rpc_call_result(rpc_client.call_for_cleanup(method, params).await)
+        self.map_rpc_call_result(rpc_client.call_for_cleanup(method, params, timeout).await)
     }
 
     fn map_operation_result<T>(

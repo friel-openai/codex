@@ -784,7 +784,7 @@ impl RpcClient {
         self.call_inner(
             method,
             params,
-            RpcCallTimeout::None,
+            call_timeout,
             /*trace_fallback*/ None,
             /*dispatch_guard*/ None,
         )

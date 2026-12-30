@@ -5617,6 +5617,7 @@ fn turn_items(
 ) -> Vec<RolloutItem> {
     vec![
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: turn_id.to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -5641,6 +5642,7 @@ fn turn_items(
             completed_at_ms: 1,
         })),
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: turn_id.to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -5781,6 +5783,7 @@ fn certified_checkpoint_with_replacement(
         ThreadSettingsAppliedEvent {
             thread_id: None,
             thread_settings: ThreadSettingsSnapshot {
+                spawn_environment_ids: None,
                 spawn_service_tier_override: None,
                 model: "test-model".to_string(),
                 model_provider_id: "test-provider".to_string(),

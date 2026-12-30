@@ -96,7 +96,8 @@ impl ResponseDelivery {
                 .await
                 .is_ok();
         }
-        let passthrough = self.attempt.is_none() && self.settlement.is_none();
+        let passthrough =
+            self.attempt.is_none() && self.settlement.is_none() && !self.wait_for_output;
         if passthrough {
             return send_terminal(event.into(), tx, publish_completion).await;
         }

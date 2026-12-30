@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 async fn placed_side_rejects_parent_after_active_thread_changes() -> color_eyre::Result<()> {
     let mut fixture = Box::pin(SidePaneFixture::new()).await?;
     let original_parent = fixture.parent;
-    fixture.app.active_thread_id = Some(ThreadId::new());
+    fixture.app.bind_thread_view(Some(ThreadId::new()));
     assert!(!fixture.app.placed_side_parent_is_current(original_parent));
     let mut tui = crate::tui::test_support::make_test_tui()?;
     assert!(matches!(
@@ -119,7 +119,7 @@ impl SidePaneFixture {
     }
 
     async fn assert_side_and_return(&mut self, tui: &mut tui::Tui) -> Result<()> {
-        let child = self.app.active_thread_id.expect("side should be active");
+        let child = self.app.active_thread_id().expect("side should be active");
         assert_ne!(child, self.parent);
         assert_eq!(self.app.threads.side_threads.len(), 1);
         assert_eq!(self.app.active_side_parent_thread_id(), Some(self.parent));
@@ -138,7 +138,7 @@ impl SidePaneFixture {
             )
             .await
         );
-        assert_eq!(self.app.active_thread_id, Some(self.parent));
+        assert_eq!(self.app.active_thread_id(), Some(self.parent));
         assert!(self.app.threads.side_threads.is_empty());
         Ok(())
     }
@@ -307,7 +307,7 @@ async fn failed_side_spawn_falls_back_but_success_does_not_fork_inline() -> Resu
         ForkPaneSpawnResult::Spawned,
     ))
     .await?;
-    assert_eq!(fixture.app.active_thread_id, Some(fixture.parent));
+    assert_eq!(fixture.app.active_thread_id(), Some(fixture.parent));
     assert!(fixture.app.threads.side_threads.is_empty());
 
     for error in [

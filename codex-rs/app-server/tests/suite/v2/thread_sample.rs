@@ -280,6 +280,7 @@ async fn sample_from_large_certified_history_does_not_materialize_parent_turns()
         .await?;
     let start = |turn_id: &str| {
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: turn_id.to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -291,6 +292,7 @@ async fn sample_from_large_certified_history_does_not_materialize_parent_turns()
     };
     let complete = |turn_id: &str| {
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: turn_id.to_string(),
             root_turn_id: None,
             last_agent_message: None,

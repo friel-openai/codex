@@ -415,6 +415,7 @@ impl SessionConfiguration {
         &self,
         environment_selections: &[TurnEnvironmentSelection],
     ) -> ThreadSettingsSnapshot {
+        let collaboration_mode = self.step_settings.mode_on_resume();
         let environments = environment_selections
             .iter()
             .cloned()
@@ -1447,9 +1448,11 @@ impl Session {
                         };
                         let (history_base, last_inherited_turn_id, inherited_history_visibility) =
                             match &fork_persistence {
-                                ForkPersistence::Copied | ForkPersistence::CopiedDeferred => {
-                                    (inherited_history_base, None, InheritedHistoryVisibility::Full)
-                                }
+                                ForkPersistence::Copied | ForkPersistence::CopiedDeferred => (
+                                    inherited_history_base,
+                                    None,
+                                    InheritedHistoryVisibility::Full,
+                                ),
                                 ForkPersistence::Referenced {
                                     history_base,
                                     last_inherited_turn_id,
@@ -2008,18 +2011,16 @@ impl Session {
                 "session_init.thread_name_lookup",
                 otel.name = "session_init.thread_name_lookup",
             ));
-            let (instruction_refresh, plugin_skill_errors, thread_name) = tokio::join!(
+            // A stalled instruction read can also block skill discovery on the same executor.
+            let (instruction_warnings, plugin_skill_errors, thread_name) = tokio::try_join!(
                 agents_md_manager.refresh_with_startup(
                     config.as_ref(),
                     &resolved_environments,
                     startup_project_instructions.as_deref(),
-                ),
-                plugin_skill_warmup,
-                thread_name_lookup,
-            );
-            let (agents_md_result, instruction_warnings) = instruction_refresh;
-            // TODO(anp): Present AGENTS.md discovery errors more clearly to the user.
-            agents_md_result?;
+                ).map(|(result, warnings)| result.map(|_| warnings)),
+                plugin_skill_warmup.map(Ok),
+                thread_name_lookup.map(Ok),
+            )?;
             post_session_configured_events.extend(instruction_warnings.into_iter().map(
                 |message| Event {
                     id: INITIAL_SUBMIT_ID.to_owned(),

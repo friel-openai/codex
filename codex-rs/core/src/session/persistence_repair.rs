@@ -220,6 +220,9 @@ impl Session {
                     presentation_items.push(RolloutItem::EventMsg(EventMsg::TurnStarted(
                         TurnStartedEvent {
                             turn_id: turn_id.clone(),
+                            client_turn_id: turn_attribution
+                                .as_ref()
+                                .and_then(|attribution| attribution.client_turn_id.clone()),
                             root_turn_id: turn_attribution
                                 .as_ref()
                                 .and_then(|attribution| attribution.root_turn_id.clone()),

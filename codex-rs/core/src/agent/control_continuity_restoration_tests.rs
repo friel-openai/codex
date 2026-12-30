@@ -85,6 +85,7 @@ async fn indexed_supervisor_continuity_uses_projected_parent_completion_inner() 
     let model_context = Arc::new(vec![RolloutItem::EventMsg(EventMsg::TurnComplete(
         TurnCompleteEvent {
             turn_id: "bounded-model-context".to_string(),
+            client_turn_id: None,
             root_turn_id: None,
             last_agent_message: None,
             error: None,
@@ -107,6 +108,9 @@ async fn indexed_supervisor_continuity_uses_projected_parent_completion_inner() 
     );
     prepared.projected_response_turns = Some(Arc::new(vec![StoredTurn {
         turn_id: "projected-parent-turn".to_string(),
+        client_turn_id: None,
+        cursor: None,
+        metadata_position: None,
         root_turn_id: None,
         items: Vec::new(),
         items_view: StoredTurnItemsView::Summary,
@@ -267,6 +271,7 @@ async fn supervisor_actions_preserve_snooze_history_and_goal_lifetime_counters_i
     }
     let completed_poll = RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
         turn_id: "unchanged-parent-poll".to_string(),
+        client_turn_id: None,
         root_turn_id: None,
         last_agent_message: Some("No new results.".to_string()),
         error: None,

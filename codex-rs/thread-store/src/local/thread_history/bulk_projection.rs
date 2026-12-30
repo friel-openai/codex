@@ -139,8 +139,12 @@ impl BulkProjection {
                     turn.end_byte_offset = terminal.then_some(end_byte_offset);
                     // Older terminal events omit the timestamp recorded by TurnStarted.
                     let started_at = change.started_at.or(turn.change.started_at);
+                    let client_turn_id = turn.change.client_turn_id.take();
+                    let root_turn_id = turn.change.root_turn_id.take();
                     turn.change = change.clone();
                     turn.change.started_at = started_at;
+                    turn.change.client_turn_id = client_turn_id;
+                    turn.change.root_turn_id = root_turn_id.or(turn.change.root_turn_id.take());
                 }
                 Some(_) => {}
                 None => {
@@ -315,11 +319,13 @@ impl BulkProjection {
             .collect::<ThreadStoreResult<Vec<_>>>()?;
         for rows in turns.chunks(64) {
             let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-                "INSERT INTO thread_turns (thread_id, turn_id, rollout_ordinal, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset, status, error_json, started_at, completed_at, duration_ms, first_user_item_id, final_agent_item_id) ",
+                "INSERT INTO thread_turns (thread_id, turn_id, client_turn_id, root_turn_id, rollout_ordinal, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset, status, error_json, started_at, completed_at, duration_ms, first_user_item_id, final_agent_item_id) ",
             );
             query.push_values(rows, |mut row, (id, turn, error)| {
                 row.push_bind(&thread_id)
                     .push_bind(*id)
+                    .push_bind(&turn.change.client_turn_id)
+                    .push_bind(&turn.change.root_turn_id)
                     .push_bind(turn.ordinal)
                     .push_bind(turn.byte_offset)
                     .push_bind(turn.end_ordinal)

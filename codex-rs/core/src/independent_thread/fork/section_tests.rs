@@ -63,6 +63,7 @@ async fn placement_uses_client_routing_and_reports_move_result(
                             name: name.to_string(),
                             description: name.to_string(),
                             input_schema: json!({"type": "object"}),
+                            output_schema: None,
                             defer_loading: false,
                         })
                     })
@@ -398,6 +399,7 @@ async fn desktop_session(
                 name: format!("codex_app__{name}"),
                 description: name.to_string(),
                 input_schema: json!({"type": "object"}),
+                output_schema: None,
                 defer_loading: false,
             })
         })
@@ -514,6 +516,7 @@ async fn opt_out_makes_no_desktop_request() {
                 name: format!("codex_app__{name}"),
                 description: name.to_string(),
                 input_schema: json!({"type": "object"}),
+                output_schema: None,
                 defer_loading: false,
             })
         })

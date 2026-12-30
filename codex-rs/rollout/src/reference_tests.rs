@@ -197,6 +197,7 @@ fn turn_started_line(turn_id: &str, ordinal: u64) -> RolloutLine {
         timestamp: "2026-07-13T00:00:01Z".to_string(),
         ordinal: Some(ordinal),
         item: RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: turn_id.to_string(),
             turn_attribution: None,
             root_turn_id: None,
@@ -213,6 +214,7 @@ fn turn_complete_line(turn_id: &str, ordinal: u64) -> RolloutLine {
         timestamp: "2026-07-13T00:00:01Z".to_string(),
         ordinal: Some(ordinal),
         item: RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: turn_id.to_string(),
             root_turn_id: None,
             started_at: None,
@@ -299,6 +301,7 @@ fn checkpoint_lines(message: &str, first_ordinal: u64) -> Vec<RolloutLine> {
     let settings = ThreadSettingsAppliedEvent {
         thread_id: None,
         thread_settings: ThreadSettingsSnapshot {
+            spawn_environment_ids: None,
             spawn_service_tier_override: None,
             disabled_plugin_ids: Vec::new(),
             guardian_retention: None,
@@ -1717,6 +1720,7 @@ async fn nth_user_message_preserves_exact_tool_output_only_turn_boundary() -> io
                     timestamp: "2026-07-13T00:00:02Z".to_string(),
                     ordinal: Some(6),
                     item: RolloutItem::EventMsg(EventMsg::TurnAborted(TurnAbortedEvent {
+                        client_turn_id: None,
                         turn_id: turn_id.map(str::to_string),
                         root_turn_id: None,
                         reason: TurnAbortReason::Interrupted,

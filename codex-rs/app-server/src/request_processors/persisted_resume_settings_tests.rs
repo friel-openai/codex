@@ -99,6 +99,7 @@ fn turn_context_item(
 fn turn_started_item(turn_id: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnStarted(
         codex_protocol::protocol::TurnStartedEvent {
+            client_turn_id: None,
             turn_attribution: None,
             turn_id: turn_id.to_string(),
             root_turn_id: None,

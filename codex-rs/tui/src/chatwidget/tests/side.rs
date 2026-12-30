@@ -1,5 +1,6 @@
 use super::*;
 use crate::app_event::ForkPanePlacement;
+use crate::bottom_pane::CommandPrefixHandling;
 use pretty_assertions::assert_eq;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;

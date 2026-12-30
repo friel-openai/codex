@@ -11,7 +11,6 @@ mod metrics;
 mod resume;
 mod runtime;
 mod scheduler;
-mod spec;
 mod steering;
 mod tool;
 
@@ -33,7 +32,4 @@ pub use scheduler::GoalActivationFuture;
 pub use scheduler::GoalActivator;
 pub use scheduler::GoalSchedulerHandle;
 pub use scheduler::GoalSchedulerOptions;
-pub use spec::CREATE_GOAL_TOOL_NAME;
-pub use spec::GET_GOAL_TOOL_NAME;
-pub use spec::UPDATE_GOAL_TOOL_NAME;
 pub use tool::CreateGoalRequest;

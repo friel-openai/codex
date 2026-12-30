@@ -139,6 +139,7 @@ fn fork_runs_from_completed_history_without_a_goal(
                         name: format!("codex_app__{name}"),
                         description: name.to_string(),
                         input_schema: json!({"type": "object"}),
+                        output_schema: None,
                         defer_loading: false,
                     })
                 })
@@ -515,6 +516,7 @@ async fn tool_invocation(
 /// Supplies a persisted turn boundary without asking a model to run the source.
 fn turn_started(turn_id: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+        client_turn_id: None,
         turn_attribution: None,
         turn_id: turn_id.to_string(),
         root_turn_id: None,

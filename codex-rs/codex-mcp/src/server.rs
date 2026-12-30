@@ -203,6 +203,8 @@ pub(crate) fn has_explicit_http_authorization(config: &McpServerConfig) -> bool 
 pub(crate) struct McpServerConnectionIdentity {
     auth: McpServerAuth,
     ema_owner: Option<Arc<OnceLock<crate::ema_auth::EmaAuthContext>>>,
+    /// Distinguish an authorized storage-policy replacement from every retired EMA grant.
+    pub(crate) ema_predecessor: Option<u64>,
     pub(crate) credential_policy: McpCredentialPolicy,
     server_name: String,
     transport: McpServerTransportConfig,
@@ -348,6 +350,7 @@ impl McpServerConnectionIdentity {
             auth: config.auth.clone(),
             ema_owner: matches!(config.auth, McpServerAuth::EmaAuth)
                 .then(|| Arc::new(OnceLock::new())),
+            ema_predecessor: None,
             credential_policy: server.credential_policy(),
             server_name: server_name.to_string(),
             transport: config.transport.clone(),
@@ -435,6 +438,7 @@ impl McpServerConnectionIdentity {
         };
         self.auth == other.auth
             && same_ema_owner
+            && self.ema_predecessor == other.ema_predecessor
             && self.credential_policy == other.credential_policy
             && self.server_name == other.server_name
             && self.transport == other.transport

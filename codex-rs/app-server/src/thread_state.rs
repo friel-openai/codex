@@ -387,6 +387,7 @@ impl ThreadState {
         self.listener_command_tx.clone()
     }
 
+    #[cfg(test)]
     pub(crate) fn active_turn_snapshot(&self) -> Option<Turn> {
         self.live_thread_projection
             .current_turn_snapshot(TurnItemsView::Full)

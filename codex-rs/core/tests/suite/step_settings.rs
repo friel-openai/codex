@@ -335,7 +335,7 @@ async fn turn_settings_after_model_reroute_reach_the_next_provider_request() -> 
         .await?,
         TurnSettingsUpdateOutcome::Applied
     );
-    answer_paused_turn(&test.codex, &pause.turn_id).await?;
+    answer_paused_turn(&test.codex, &pause).await?;
     wait_for_event(&test.codex, |event| match event {
         EventMsg::Error(error) => panic!("routed turn failed: {}", error.message),
         EventMsg::TurnComplete(_) => true,

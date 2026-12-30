@@ -111,6 +111,7 @@ pub async fn append_fake_paginated_user_message(
 ) -> Result<()> {
     for item in [
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_attribution: None,
             turn_id: "saved-turn".to_string(),
             root_turn_id: None,

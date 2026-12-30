@@ -440,6 +440,14 @@ async fn cold_root_resume_defers_child_reads_and_preserves_graph_identities(
     assert!(resumed.thread_manager.get_thread(last).await.is_ok());
     let first_child = resumed.thread_manager.get_thread(first).await?;
     assert_eq!(first_child.multi_agent_version(), Some(version));
+    assert!(first_child.environment_selections().await.is_empty());
+    assert_eq!(
+        first_child
+            .thread_settings_snapshot()
+            .await
+            .spawn_environment_ids,
+        Some(Vec::new())
+    );
     assert!(resumed.thread_manager.get_thread(failed).await.is_err());
 
     mount_root_collaboration_call(
