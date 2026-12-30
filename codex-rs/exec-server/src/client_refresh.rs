@@ -37,6 +37,8 @@ use super::ExecServerClient;
 use super::ExecServerError;
 use super::Inner;
 use super::LazyRemoteExecServerClient;
+use super::RecoveryPolicy;
+use super::bound_transport_unavailable;
 use super::fail_all_in_flight_work;
 use super::is_retryable_registry_error;
 use super::is_transport_closed_error;
@@ -49,6 +51,8 @@ use crate::client_api::ExecServerTransportParams;
 use crate::client_api::NoiseRendezvousConnectBundle;
 use crate::client_api::NoiseRendezvousConnectProvider;
 use crate::client_transport::ExecServerReconnectStrategy;
+use crate::protocol::ENVIRONMENT_INFO_METHOD;
+use crate::protocol::EnvironmentInfo;
 
 const STARTUP_TRANSPORT_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
 const EXECUTOR_REPLACED: &str = "exec-server executor was replaced";
@@ -103,6 +107,102 @@ impl NoiseRendezvousConnectProvider for PrefetchedConnectProvider {
 }
 
 impl LazyRemoteExecServerClient {
+    pub(crate) fn can_check_worker_connection(&self) -> bool {
+        !self.is_attachment_bound()
+            && matches!(self.recovery_policy, RecoveryPolicy::Wait)
+            && self
+                .transport_params
+                .as_ref()
+                .is_some_and(is_authenticated_loopback)
+    }
+
+    pub(super) fn worker_registration(
+        &self,
+        client: &ExecServerClient,
+    ) -> Result<CancellationToken, ExecServerError> {
+        let current = self
+            .current_client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if current.revoked.is_cancelled()
+            || !current
+                .client
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(&current.inner, &client.inner))
+        {
+            return Err(bound_transport_unavailable());
+        }
+        Ok(current.revoked.clone())
+    }
+
+    /// Retry only the metadata read, never a process operation. Keep the
+    /// original session throughout, including while another reader recovers it.
+    pub(crate) async fn check_worker_connection(
+        &self,
+        rpc_timeout: Duration,
+        budget: Duration,
+    ) -> Result<EnvironmentInfo, ExecServerError> {
+        let check = async {
+            let registration = self
+                .current_client
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .revoked
+                .clone();
+            let client = tokio::select! {
+                biased;
+                _ = registration.cancelled() => return Err(bound_transport_unavailable()),
+                client = self.get() => client?,
+            };
+            let revoked = self.worker_registration(&client)?;
+            let read = async {
+                let rpc = client.rpc_client().await?;
+                match client
+                    .read_current_metadata(&rpc, ENVIRONMENT_INFO_METHOD, rpc_timeout)
+                    .await
+                {
+                    Err(ExecServerError::RpcTimedOut { .. }) => {
+                        // Only the timed-out socket is closed. request_recovery
+                        // also checks that it still owns this session.
+                        if revoked.is_cancelled() {
+                            return Err(bound_transport_unavailable());
+                        }
+                        rpc.close_after_worker_info_timeout().await;
+                        client.inner.request_recovery(
+                            Arc::clone(&rpc),
+                            "worker metadata request timed out".to_owned(),
+                        );
+                    }
+                    Err(error) if is_transport_closed_error(&error) => {}
+                    result => return result,
+                }
+                // Never call LazyRemoteExecServerClient::get again here. It can
+                // create a new session after the original session fails.
+                let resumed = client.rpc_client().await?;
+                if Arc::ptr_eq(&rpc, &resumed) {
+                    return Err(bound_transport_unavailable());
+                }
+                client
+                    .read_current_metadata(&resumed, ENVIRONMENT_INFO_METHOD, rpc_timeout)
+                    .await
+            };
+            tokio::select! {
+                biased;
+                _ = revoked.cancelled() => Err(bound_transport_unavailable()),
+                result = read => {
+                    self.worker_registration(&client)?;
+                    result
+                }
+            }
+        };
+        timeout(budget, check)
+            .await
+            .map_err(|_| ExecServerError::RpcTimedOut {
+                method: ENVIRONMENT_INFO_METHOD.to_owned(),
+                timeout: budget,
+            })?
+    }
+
     pub(crate) async fn retire_connection(&self) -> Result<(), ExecServerError> {
         let mut completion = self
             .retirement

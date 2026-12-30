@@ -353,6 +353,8 @@ pub(crate) struct RpcClient {
     // can be delivered for their request id.
     disconnected_rx: watch::Receiver<bool>,
     closed: Arc<AtomicBool>,
+    // A metadata deadline can cut off a reply to already delivered terminal input.
+    stdin_retry_revoked: AtomicBool,
     shared_call_slots: Semaphore,
     cleanup_call_slots: Semaphore,
     next_request_id: AtomicI64,
@@ -462,6 +464,7 @@ impl RpcClient {
                 inbound_request_ids: Arc::new(StdMutex::new(HashSet::new())),
                 disconnected_rx,
                 closed,
+                stdin_retry_revoked: AtomicBool::new(false),
                 shared_call_slots: Semaphore::new(MAX_IN_FLIGHT_REGULAR_CALLS),
                 cleanup_call_slots: Semaphore::new(RESERVED_CLEANUP_CALLS),
                 next_request_id: AtomicI64::new(1),
@@ -595,6 +598,16 @@ impl RpcClient {
 
     pub(crate) fn is_disconnected(&self) -> bool {
         self.closed.load(Ordering::Acquire) || *self.disconnected_rx.borrow()
+    }
+
+    pub(crate) fn stdin_retry_revoked(&self) -> bool {
+        self.stdin_retry_revoked.load(Ordering::Acquire)
+    }
+
+    pub(crate) async fn close_after_worker_info_timeout(&self) {
+        // Mark the specific socket before close_transport wakes pending writers.
+        self.stdin_retry_revoked.store(true, Ordering::Release);
+        self.close_transport().await;
     }
 
     pub(crate) async fn close_transport(&self) {
