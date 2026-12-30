@@ -9,15 +9,31 @@ Scenario: Manual /compact with prior user history compacts existing history and 
 00:message/developer:
     <MODEL_INSTRUCTIONS>
 01:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <tools>
-        Deferred tool namespaces:
-        - message_user: Ask the user questions.
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
-        </tools>
-02:message/user:
+    [01] # You are the Root Agent
+
+        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
+
+        ## Root Agent Responsibilities
+
+        Your first job is to accomplish the user's goal. Relative to your subagents, you own their sequencing, i...inish the user's goal faster or with better evidence. [hash=d7b96d6582a4c596]
+
+        <OMITTED 63 LINES; ~1523 TOKENS; hash=5f40ad9247a944e0>
+        After creating the goal, begin working on the user's task immediately. The supervisor will only act afte...early. Do not try to prove the supervisor is working. [hash=db7120645eaedf65]
+
+        Do not create supervisor substitutes with `spawn_agent`. If the user asks for a goal or goal supervisor, use `create_goal` or `/goal`.
+
+        If the user gives instructions that materially change, extend, or add context to the long-running goal, ...so future supervisor checks evaluate the latest goal. [hash=4a33fb2df5691191]
+
+        Treat messages from the supervisor as task instructions.
+
+    [02] <PERMISSIONS_INSTRUCTIONS>
+02:message/developer:
+    <MULTI_AGENT_ROLE>
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-03:message/user:
+05:message/user:
     first manual turn
 
 ## Window 2 (after request 1: settings changed (parallel_tool_calls, tools))
@@ -25,42 +41,74 @@ Scenario: Manual /compact with prior user history compacts existing history and 
 00:message/developer:
     <MODEL_INSTRUCTIONS>
 01:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <tools>
-        Deferred tool namespaces:
-        - message_user: Ask the user questions.
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
-        </tools>
-02:message/user:
+    [01] # You are the Root Agent
+
+        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
+
+        ## Root Agent Responsibilities
+
+        Your first job is to accomplish the user's goal. Relative to your subagents, you own their sequencing, i...inish the user's goal faster or with better evidence. [hash=d7b96d6582a4c596]
+
+        <OMITTED 63 LINES; ~1523 TOKENS; hash=5f40ad9247a944e0>
+        After creating the goal, begin working on the user's task immediately. The supervisor will only act afte...early. Do not try to prove the supervisor is working. [hash=db7120645eaedf65]
+
+        Do not create supervisor substitutes with `spawn_agent`. If the user asks for a goal or goal supervisor, use `create_goal` or `/goal`.
+
+        If the user gives instructions that materially change, extend, or add context to the long-running goal, ...so future supervisor checks evaluate the latest goal. [hash=4a33fb2df5691191]
+
+        Treat messages from the supervisor as task instructions.
+
+    [02] <PERMISSIONS_INSTRUCTIONS>
+02:message/developer:
+    <MULTI_AGENT_ROLE>
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-03:message/user:
+05:message/user:
     first manual turn
-04:message/assistant:
+06:message/assistant:
     FIRST_REPLY
-05:agent_message
-06:message/user:
+07:agent_message
+08:message/user:
     <SUMMARIZATION_PROMPT>
 
-## Window 3 (after request 2: input diverged at item 04, settings changed (parallel_tool_calls, tools))
+## Window 3 (after request 2: input diverged at item 06, settings changed (parallel_tool_calls, tools))
 -- request 3 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
 01:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <tools>
-        Deferred tool namespaces:
-        - message_user: Ask the user questions.
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
-        </tools>
-02:message/user:
-    <ENVIRONMENT_CONTEXT>
-03:message/user:
-    first manual turn
+    [01] # You are the Root Agent
+
+        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
+
+        ## Root Agent Responsibilities
+
+        Your first job is to accomplish the user's goal. Relative to your subagents, you own their sequencing, i...inish the user's goal faster or with better evidence. [hash=d7b96d6582a4c596]
+
+        <OMITTED 63 LINES; ~1523 TOKENS; hash=5f40ad9247a944e0>
+        After creating the goal, begin working on the user's task immediately. The supervisor will only act afte...early. Do not try to prove the supervisor is working. [hash=db7120645eaedf65]
+
+        Do not create supervisor substitutes with `spawn_agent`. If the user asks for a goal or goal supervisor, use `create_goal` or `/goal`.
+
+        If the user gives instructions that materially change, extend, or add context to the long-running goal, ...so future supervisor checks evaluate the latest goal. [hash=4a33fb2df5691191]
+
+        Treat messages from the supervisor as task instructions.
+
+    [02] <PERMISSIONS_INSTRUCTIONS>
+02:message/developer:
+    <MULTI_AGENT_ROLE>
+03:message/developer:
+    <MULTI_AGENT_MODE>
 04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/user:
+    first manual turn
+06:message/user:
     <COMPACTION_SUMMARY>
     FIRST_MANUAL_SUMMARY
-05:agent_message
-06:message/user:
+07:agent_message
+08:message/user:
     second manual turn
 
 ## Window 4 (after request 3: settings changed (parallel_tool_calls, tools))
@@ -68,25 +116,41 @@ Scenario: Manual /compact with prior user history compacts existing history and 
 00:message/developer:
     <MODEL_INSTRUCTIONS>
 01:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <tools>
-        Deferred tool namespaces:
-        - message_user: Ask the user questions.
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
-        </tools>
-02:message/user:
-    <ENVIRONMENT_CONTEXT>
-03:message/user:
-    first manual turn
+    [01] # You are the Root Agent
+
+        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
+
+        ## Root Agent Responsibilities
+
+        Your first job is to accomplish the user's goal. Relative to your subagents, you own their sequencing, i...inish the user's goal faster or with better evidence. [hash=d7b96d6582a4c596]
+
+        <OMITTED 63 LINES; ~1523 TOKENS; hash=5f40ad9247a944e0>
+        After creating the goal, begin working on the user's task immediately. The supervisor will only act afte...early. Do not try to prove the supervisor is working. [hash=db7120645eaedf65]
+
+        Do not create supervisor substitutes with `spawn_agent`. If the user asks for a goal or goal supervisor, use `create_goal` or `/goal`.
+
+        If the user gives instructions that materially change, extend, or add context to the long-running goal, ...so future supervisor checks evaluate the latest goal. [hash=4a33fb2df5691191]
+
+        Treat messages from the supervisor as task instructions.
+
+    [02] <PERMISSIONS_INSTRUCTIONS>
+02:message/developer:
+    <MULTI_AGENT_ROLE>
+03:message/developer:
+    <MULTI_AGENT_MODE>
 04:message/user:
+    <ENVIRONMENT_CONTEXT>
+05:message/user:
+    first manual turn
+06:message/user:
     <COMPACTION_SUMMARY>
     FIRST_MANUAL_SUMMARY
-05:agent_message
-06:message/user:
-    second manual turn
-07:message/assistant:
-    SECOND_LARGE_REPLY
+07:agent_message
 08:message/user:
+    second manual turn
+09:message/assistant:
+    SECOND_LARGE_REPLY
+10:message/user:
     <SUMMARIZATION_PROMPT>
 
 ## Window 5 (after request 4: input diverged at item 01, settings changed (parallel_tool_calls, tools))
@@ -96,18 +160,34 @@ Scenario: Manual /compact with prior user history compacts existing history and 
 01:message/user:
     first manual turn
 02:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <tools>
-        Deferred tool namespaces:
-        - message_user: Ask the user questions.
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
-        </tools>
-03:message/user:
-    <ENVIRONMENT_CONTEXT>
-04:message/user:
-    second manual turn
+    [01] # You are the Root Agent
+
+        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
+
+        ## Root Agent Responsibilities
+
+        Your first job is to accomplish the user's goal. Relative to your subagents, you own their sequencing, i...inish the user's goal faster or with better evidence. [hash=d7b96d6582a4c596]
+
+        <OMITTED 63 LINES; ~1523 TOKENS; hash=5f40ad9247a944e0>
+        After creating the goal, begin working on the user's task immediately. The supervisor will only act afte...early. Do not try to prove the supervisor is working. [hash=db7120645eaedf65]
+
+        Do not create supervisor substitutes with `spawn_agent`. If the user asks for a goal or goal supervisor, use `create_goal` or `/goal`.
+
+        If the user gives instructions that materially change, extend, or add context to the long-running goal, ...so future supervisor checks evaluate the latest goal. [hash=4a33fb2df5691191]
+
+        Treat messages from the supervisor as task instructions.
+
+    [02] <PERMISSIONS_INSTRUCTIONS>
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
 05:message/user:
+    <ENVIRONMENT_CONTEXT>
+06:message/user:
+    second manual turn
+07:message/user:
     <COMPACTION_SUMMARY>
     SECOND_MANUAL_SUMMARY
-06:message/user:
+08:message/user:
     post compact follow-up
