@@ -66,6 +66,9 @@ impl Session {
 
     /// Return the diagnostic for a refused tool or propagate an accounting error.
     pub(crate) fn tool_start_denial(&self) -> CodexResult<Option<String>> {
+        if let Some(error) = self.history_write_error() {
+            return Err(error);
+        }
         match self.check_rollout_budget() {
             Ok(()) => Ok(None),
             Err(error) => match error.details() {
