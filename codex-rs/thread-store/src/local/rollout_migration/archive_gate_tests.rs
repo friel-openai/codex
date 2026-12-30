@@ -200,6 +200,58 @@ async fn published_cross_thread_journal_blocks_damaged_sqlite_alias_but_not_disj
 }
 
 #[tokio::test]
+async fn history_dependencies_match_a_different_selected_owners_journal() {
+    let home = tempfile::tempdir().unwrap();
+    let owner = ThreadId::new();
+    let source_owner = ThreadId::new();
+    let reader = ThreadId::new();
+    let source = write_rollout(
+        home.path(),
+        owner,
+        SessionSource::Cli,
+        vec![user_message("owner")],
+    );
+    let dependency = write_rollout(
+        home.path(),
+        source_owner,
+        SessionSource::Cli,
+        vec![user_message("source")],
+    );
+    let unrelated = write_rollout(
+        home.path(),
+        ThreadId::new(),
+        SessionSource::Cli,
+        vec![user_message("unrelated")],
+    );
+    let store = indexed_store(home.path()).await;
+    let mut manifest = journal(home.path(), &source).await;
+    manifest
+        .authentication_sources
+        .extend(journal(home.path(), &dependency).await.sources);
+    let locks = store.acquire_migration_locks_for_test(owner).await.unwrap();
+    write_lineage_migration_journal(
+        &migration_journal_path(home.path(), owner),
+        &manifest,
+        &locks,
+    )
+    .await
+    .unwrap();
+    drop(locks);
+    assert_eq!(
+        pending_for_history(&store, reader, &[dependency])
+            .await
+            .unwrap(),
+        vec![owner]
+    );
+    assert!(
+        pending_for_history(&store, reader, &[unrelated])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn archive_first_prevents_publication_of_stale_dependency_paths() {
     let home = tempfile::tempdir().expect("home");
     let owner = ThreadId::new();
