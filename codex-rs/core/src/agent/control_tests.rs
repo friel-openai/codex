@@ -2317,6 +2317,21 @@ async fn rejected_native_mail_batch_publishes_no_prefix() -> anyhow::Result<()> 
         mail.to_model_input_item()
     };
     let db = recipient.session.state_db().unwrap();
+    let mut old = assistant_message("prior response", None);
+    let prior = ResponseItemId::with_suffix("msg", "existing");
+    old.set_id(Some(prior.clone()));
+    recipient.inject_response_items(vec![old]).await?;
+    let mut collision = message("unrelated");
+    collision.set_id(Some(prior));
+    assert!(
+        recipient
+            .inject_response_items(vec![message("original"), collision])
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("conflicts with existing history")
+    );
+    assert!(db.thread_queue().pending_native_mail(id).await?.is_empty());
     assert!(
         recipient
             .inject_response_items(vec![message("original"), message("conflict")])
