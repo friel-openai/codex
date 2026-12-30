@@ -38,7 +38,7 @@ pub(super) async fn create_thread(
     store: &LocalThreadStore,
     params: CreateThreadParams,
     git_info: codex_rollout::RolloutGitInfo,
-) -> ThreadStoreResult<()> {
+) -> ThreadStoreResult<super::LocalWriterId> {
     if params.inherited_history_visibility == InheritedHistoryVisibility::ModelContextOnly {
         return Err(ThreadStoreError::Unsupported {
             operation: "model_context_only_inherited_history",
@@ -98,6 +98,7 @@ pub(super) async fn create_thread(
             return Err(error);
         }
     }
+    let writer_id = Arc::downgrade(&writer_lock);
     store
         .insert_live_recorder(
             thread_id,
@@ -117,13 +118,13 @@ pub(super) async fn create_thread(
         entry.legacy_history_builder_needs_rebuild = false;
     }
     *cursor = inherited_cursor;
-    Ok(())
+    Ok(writer_id)
 }
 
 pub(super) async fn resume_thread(
     store: &LocalThreadStore,
     params: ResumeThreadParams,
-) -> ThreadStoreResult<Arc<Vec<RolloutItem>>> {
+) -> ThreadStoreResult<(Arc<Vec<RolloutItem>>, super::LocalWriterId)> {
     // Keep the duplicate-writer error ahead of history inspection.
     store.ensure_live_recorder_absent(params.thread_id).await?;
     if let Some(history) = params.history.as_deref() {
@@ -389,6 +390,7 @@ pub(super) async fn resume_thread(
             ),
         });
     }
+    let writer_id = Arc::downgrade(&writer_lock);
     store
         .insert_live_recorder(
             params.thread_id,
@@ -405,7 +407,7 @@ pub(super) async fn resume_thread(
         entry.legacy_history_projection_enabled = projection_complete;
         entry.legacy_history_builder_needs_rebuild = projection_complete;
     }
-    Ok(history)
+    Ok((history, writer_id))
 }
 
 /// Returns the authoritative selected path without requiring a paginated rollout to parse first.
@@ -788,11 +790,16 @@ async fn stream_segmented_legacy_history_builder(
 pub(super) async fn append_items(
     store: &LocalThreadStore,
     params: AppendThreadItemsParams,
+    expected_writer: Option<&super::LocalWriterId>,
 ) -> ThreadStoreResult<()> {
-    write_and_project(
+    let thread_id = params.thread_id;
+    let mut cursor = store.live_writer_locks.lock(thread_id).await;
+    write_and_project_reserved(
         store,
-        params.thread_id,
+        thread_id,
         RolloutWriteOp::AppendItems(params.items),
+        Some(&mut cursor),
+        expected_writer,
     )
     .await
 }
@@ -824,6 +831,7 @@ pub(super) async fn seal_realtime_items(
                 thread_id,
                 items: records,
             },
+            None,
         )
         .await?;
         flush_thread(store, thread_id).await
@@ -869,7 +877,7 @@ async fn seal_realtime_records(
     };
     let mut seals = seals.lock_owned().await;
     if let Some(pending) = seals.pending.clone() {
-        write_and_project_reserved(store, thread_id, RolloutWriteOp::Flush, None).await?;
+        write_and_project_reserved(store, thread_id, RolloutWriteOp::Flush, None, None).await?;
         seals.pending = None;
         seals.committed.insert(pending);
     }
@@ -892,7 +900,7 @@ async fn seal_realtime_records(
             .map_err(thread_store_io_error)?;
         *cursor = next;
         seals.pending = Some(id.clone());
-        write_and_project_reserved(store, thread_id, RolloutWriteOp::Flush, None).await?;
+        write_and_project_reserved(store, thread_id, RolloutWriteOp::Flush, None, None).await?;
         seals.pending = None;
         seals.committed.insert(id);
     }
@@ -910,7 +918,7 @@ pub(super) async fn persist_thread_reserved(
     store: &LocalThreadStore,
     thread_id: ThreadId,
 ) -> ThreadStoreResult<()> {
-    write_and_project_reserved(store, thread_id, RolloutWriteOp::Persist, None).await
+    write_and_project_reserved(store, thread_id, RolloutWriteOp::Persist, None, None).await
 }
 
 pub(super) async fn flush_thread(
@@ -1120,11 +1128,35 @@ pub(super) async fn live_writer_parts(
     ThreadHistoryMode,
     ThreadPersistenceMode,
 )> {
+    live_writer_parts_for(store, thread_id, None).await
+}
+
+async fn live_writer_parts_for(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    expected_writer: Option<&super::LocalWriterId>,
+) -> ThreadStoreResult<(
+    RolloutRecorder,
+    RolloutId,
+    ThreadHistoryMode,
+    ThreadPersistenceMode,
+)> {
     let (recovery, writer_lock) = {
         let live_recorders = store.live_recorders.lock().await;
         let entry = live_recorders
             .get(&thread_id)
             .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?;
+        // Shutdown and reopen reuse the thread ID. Check the writer while holding
+        // the same per-thread lock that protects enqueue, before recovering it.
+        if let Some(expected) = expected_writer
+            && !expected.ptr_eq(&Arc::downgrade(&entry.writer_lock))
+        {
+            return Err(ThreadStoreError::Conflict {
+                message: format!(
+                    "refusing to append to a replacement writer for thread {thread_id}"
+                ),
+            });
+        }
         match entry.recovery.clone() {
             Some(recovery) => (recovery, Arc::clone(&entry.writer_lock)),
             None => {
@@ -1186,7 +1218,7 @@ async fn write_and_project(
     // shutdown/discard/delete removes it. Keep the lookup defensive so late writes fail after
     // teardown.
     let mut cursor = store.live_writer_locks.lock(thread_id).await;
-    write_and_project_reserved(store, thread_id, write_op, Some(&mut cursor)).await
+    write_and_project_reserved(store, thread_id, write_op, Some(&mut cursor), None).await
 }
 
 async fn write_and_project_reserved(
@@ -1194,9 +1226,10 @@ async fn write_and_project_reserved(
     thread_id: ThreadId,
     write_op: RolloutWriteOp,
     cursor: Option<&mut u64>,
+    expected_writer: Option<&super::LocalWriterId>,
 ) -> ThreadStoreResult<()> {
     let (recorder, rollout_id, history_mode, persistence_mode) =
-        live_writer_parts(store, thread_id).await?;
+        live_writer_parts_for(store, thread_id, expected_writer).await?;
     let sync_rollout_path = matches!(&write_op, RolloutWriteOp::Persist | RolloutWriteOp::Flush);
     let is_flush = matches!(&write_op, RolloutWriteOp::Flush);
     let write_op = match write_op {
