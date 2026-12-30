@@ -43,6 +43,11 @@ impl<T> FirstRegistration<T> {
         self.initially_present
     }
 
+    /// Unlike a missing weak reference, a pending capture can still bind its first worker.
+    pub fn is_pending(&self) -> bool {
+        !self.slot.cancelled.load(Ordering::Acquire) && self.slot.registration.get().is_none()
+    }
+
     /// Returns the captured registration while it remains alive.
     pub fn get(&self) -> Option<Arc<T>> {
         if self.slot.cancelled.load(Ordering::Acquire) {
