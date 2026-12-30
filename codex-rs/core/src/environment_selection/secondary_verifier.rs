@@ -150,6 +150,31 @@ impl Drop for SecondaryVerification {
 
 impl InitialDefaultSecondary {
     pub(crate) fn revoke(&self) {
+        self.stop_session_verifier();
+        if let Some(authority) = &self.eviction_authority {
+            authority.cancel();
+        }
+        self.inherited_authority
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .cancel();
+    }
+
+    /// An eviction transfers policy authority, but always stops this session's verifier.
+    pub(crate) fn shutdown(&self) {
+        self.stop_session_verifier();
+        if self.eviction_transfers.load(Ordering::Acquire) == 0 {
+            if let Some(authority) = &self.eviction_authority {
+                authority.cancel();
+            }
+            self.inherited_authority
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .cancel();
+        }
+    }
+
+    fn stop_session_verifier(&self) {
         self.revoked.cancel();
         if self.owns_registration_capture
             && let InitialSecondaryRegistration::First(capture) = &self.registration
