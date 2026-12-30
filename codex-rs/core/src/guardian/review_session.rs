@@ -301,7 +301,11 @@ pub(super) fn review_turn(
         permission_profile: config.permissions.permission_profile().clone(),
         reasoning_summary: config.model_reasoning_summary.unwrap_or_default(),
         personality: config.personality,
-        model: review_model.model.clone(),
+        // Preserve the routing alias selected when this review session was created.
+        model: config
+            .model
+            .clone()
+            .unwrap_or_else(|| review_model.model.clone()),
         reasoning_effort: review_model.reasoning_effort.clone(),
         start: review_turn_start(session, context),
         parent_response_id: context
