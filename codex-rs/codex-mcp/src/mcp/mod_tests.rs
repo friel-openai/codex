@@ -33,6 +33,36 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[tokio::test]
+async fn executor_owned_auth_status_does_not_use_host_credentials() -> anyhow::Result<()> {
+    let home = tempfile::tempdir()?;
+    let config: McpServerConfig = serde_json::from_value(serde_json::json!({
+        "url": "http://127.0.0.1:9/mcp",
+        "bearer_token_env_var": "FRODEX_HOST_CANARY"
+    }))?;
+    let key = McpServerKey::in_environment("worker", "optional");
+    let servers = HashMap::from([(
+        key.clone(),
+        EffectiveMcpServer::from_config_with_policy(config, McpCredentialPolicy::ExecutorOnly),
+    )]);
+    let runtime_context = McpRuntimeContext::new(
+        Arc::new(environment_manager_without_environments()),
+        home.path().to_path_buf(),
+    );
+    let statuses = compute_auth_statuses(
+        servers.iter(),
+        OAuthCredentialsStoreMode::File,
+        AuthKeyringBackendKind::default(),
+        None,
+        None,
+        &crate::EmaState::default(),
+        &runtime_context,
+    )
+    .await;
+    assert_eq!(statuses[&key].auth_state, McpAuthState::Unsupported);
+    Ok(())
+}
+
+#[tokio::test]
 async fn ema_auth_statuses_do_not_wait_for_account_refresh() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
     // Account ID token for user/workspace, issued by idp.example to account-client.
