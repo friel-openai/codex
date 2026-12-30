@@ -28,6 +28,70 @@ pub use exec_command::ExecCommandHandler;
 pub(crate) use exec_command::ExecCommandHandlerOptions;
 pub use write_stdin::WriteStdinHandler;
 
+/// A requested quarantined executor can be verified without granting this model step access.
+pub(crate) fn exec_environment_for_input(
+    invocation: &ToolInvocation,
+) -> BoxFuture<'_, Result<ToolEnvironments, FunctionCallError>> {
+    Box::pin(async move {
+        let selection = match &invocation.payload {
+            ToolPayload::Function { arguments } => {
+                let args: super::ToolEnvironmentArgs = parse_arguments(arguments)?;
+                args.environment_id
+            }
+            _ => None,
+        };
+        let result =
+            resolve_tool_environment(&invocation.step_context.environments, selection.as_deref())
+                .map(ToolEnvironments::single_executor);
+        if result.is_ok() {
+            return result;
+        }
+        let Some(environment_id) = selection else {
+            return result;
+        };
+        let rejection = invocation
+            .step_context
+            .environments
+            .environments
+            .iter()
+            .find_map(|environment| match environment {
+                TurnEnvironmentState::Failed { selection, .. }
+                    if selection.environment_id == environment_id
+                        && selection.config == EnvironmentConfigState::StartupUnavailable =>
+                {
+                    Some(selection)
+                }
+                _ => None,
+            });
+        let Some(rejection) = rejection else {
+            return result;
+        };
+        match tokio::time::timeout(
+            crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET,
+            invocation.session.verify_requested_default_secondary(
+                &invocation.turn,
+                rejection,
+                &invocation.step_context.environments,
+                invocation.step_context.loaded_agents_md.as_ref(),
+                &invocation.cancellation_token,
+            ),
+        )
+        .await
+        {
+            Ok(Ok(true)) => {
+                // The next model step receives the verified AGENTS.md before retrying the command.
+                Err(FunctionCallError::RespondToModel(format!(
+                    "Environment `{environment_id}` is verified. The command was not run; retry it after receiving the updated AGENTS.md instructions."
+                )))
+            }
+            Ok(Ok(false)) | Err(_) => result,
+            Ok(Err(error)) => Err(FunctionCallError::RespondToModel(format!(
+                "Environment `{environment_id}` was not admitted; the command was not run: {error}"
+            ))),
+        }
+    })
+}
+
 /// Terminal tools expose the unified-exec process ID as `session_id`.
 pub(crate) fn terminal_session_for_input(
     invocation: &ToolInvocation,
