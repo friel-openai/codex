@@ -140,6 +140,12 @@ impl RollbackPlanner {
     }
 
     pub(super) fn observe(&mut self, line: &RolloutLine) -> ThreadStoreResult<()> {
+        if matches!(line.item, RolloutItem::RolloutReference(_)) {
+            self.model_replay
+                .observe(self.record_boundaries.len(), &line.item);
+            self.record_boundaries.push(None);
+            return Ok(());
+        }
         let index = self.record_boundaries.len();
         self.model_replay.observe(index, &line.item);
         self.record_boundaries
@@ -175,6 +181,7 @@ impl RollbackPlanner {
             } if event.thread_id.is_some() => {
                 self.record_boundaries[index] = None;
             }
+            RolloutItem::RolloutReference(_) => {}
             RolloutItem::ResponseItem(response) => {
                 if matches!(&response.item, ResponseItem::Message { role, .. } if role == "assistant")
                     || matches!(&response.item, ResponseItem::FunctionCall { .. })

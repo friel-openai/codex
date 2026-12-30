@@ -10,6 +10,7 @@ use codex_rollout::RolloutRecorder;
 use codex_rollout::find_thread_name_by_id;
 use codex_rollout::read_session_meta_line;
 use codex_rollout::read_thread_item_from_rollout;
+use codex_rollout::read_thread_item_from_rollout_with_indexed_preview;
 use codex_state::ThreadMetadata;
 
 use super::LocalThreadStore;
@@ -28,7 +29,6 @@ use crate::StoredThread;
 use crate::StoredThreadHistory;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
-use crate::error::reject_paginated_history_mode;
 
 pub(super) async fn read_session_meta(
     store: &LocalThreadStore,
@@ -144,10 +144,10 @@ pub(super) async fn read_thread(
             // Paginated history may contain only a suffix, so its display metadata lives in SQLite.
             // Legacy display metadata remains rollout-derived.
             if thread.history_mode == ThreadHistoryMode::Legacy
-                && !include_history
+                && (!include_history || thread.preview.is_empty())
                 && let Some(rollout_path) = thread.rollout_path.as_deref()
                 && let Ok(mut rollout_thread) =
-                    read_thread_from_rollout_path(store, rollout_path).await
+                    read_thread_from_rollout_path_with_indexed_preview(store, rollout_path, (!thread.preview.is_empty()).then_some(&thread)).await
                 && rollout_thread.thread_id == thread_id
                 && (include_archived || rollout_thread.archived_at.is_none())
                 && !rollout_thread.preview.is_empty()
@@ -192,7 +192,7 @@ pub(super) async fn read_thread(
             thread
         }
     };
-    attach_history_if_requested(&mut thread, include_history).await?;
+    attach_history_if_requested(store, &mut thread, include_history).await?;
     Ok(thread)
 }
 
@@ -266,7 +266,7 @@ pub(super) async fn read_thread_by_rollout_path(
             );
         }
     }
-    attach_history_if_requested(&mut thread, include_history).await?;
+    attach_history_if_requested(store, &mut thread, include_history).await?;
     Ok(thread)
 }
 
@@ -325,6 +325,7 @@ pub(super) async fn resolve_requested_rollout_path(
 }
 
 async fn attach_history_if_requested(
+    store: &LocalThreadStore,
     thread: &mut StoredThread,
     include_history: bool,
 ) -> ThreadStoreResult<()> {
@@ -340,7 +341,7 @@ async fn attach_history_if_requested(
             message: format!("failed to load thread history for thread {thread_id}"),
         })?;
     let before = super::history_revision::read(path).await;
-    let items = load_history_items(path).await?;
+    let items = load_history_items(store.config.codex_home.as_path(), path).await?;
     let after = super::history_revision::read(path).await;
     thread.history = Some(StoredThreadHistory {
         revision: before.filter(|revision| Some(revision) == after.as_ref()),
@@ -354,8 +355,21 @@ async fn read_thread_from_rollout_path(
     store: &LocalThreadStore,
     path: &std::path::Path,
 ) -> ThreadStoreResult<StoredThread> {
+    read_thread_from_rollout_path_with_indexed_preview(store, path, /*indexed_thread*/ None).await
+}
+
+async fn read_thread_from_rollout_path_with_indexed_preview(
+    store: &LocalThreadStore,
+    path: &std::path::Path,
+    indexed_thread: Option<&StoredThread>,
+) -> ThreadStoreResult<StoredThread> {
     let archived = rollout_path_is_archived(store.config.codex_home.as_path(), path);
-    let Some(item) = read_thread_item_from_rollout(path.to_path_buf()).await else {
+    let item = if indexed_thread.is_some() {
+        read_thread_item_from_rollout_with_indexed_preview(path.to_path_buf()).await
+    } else {
+        read_thread_item_from_rollout(path.to_path_buf()).await
+    };
+    let Some(item) = item else {
         let header = read_required_session_meta_line(path).await?;
         return Ok(stored_thread_from_meta_line(store, header, path, archived));
     };
@@ -367,14 +381,28 @@ async fn read_thread_from_rollout_path(
     .ok_or_else(|| ThreadStoreError::Internal {
         message: format!("failed to read thread id from {}", path.display()),
     })?;
-    let meta = read_required_session_meta_line(path).await?.meta;
-    thread.creator_user_id = meta.creator_user_id;
-    thread.creator_account_id = meta.creator_account_id;
-    thread.forked_from_id = meta.forked_from_id;
-    thread.parent_thread_id = meta.parent_thread_id;
-    thread.history_mode = meta.history_mode;
-    if let Some(model_provider) = meta.model_provider.filter(|provider| !provider.is_empty()) {
-        thread.model_provider = model_provider;
+    thread.rollout_path = Some(codex_rollout::plain_rollout_path(path));
+    if let Some(indexed_thread) = indexed_thread {
+        // SQLite hydration already validated this rollout's canonical SessionMeta.
+        thread.creator_user_id = indexed_thread.creator_user_id.clone();
+        thread.creator_account_id = indexed_thread.creator_account_id.clone();
+        thread.forked_from_id = indexed_thread.forked_from_id;
+        thread.parent_thread_id = indexed_thread.parent_thread_id;
+        thread.history_mode = indexed_thread.history_mode;
+    } else {
+        let meta_line = read_required_session_meta_line(path).await?;
+        thread.creator_user_id = meta_line.meta.creator_user_id;
+        thread.creator_account_id = meta_line.meta.creator_account_id;
+        thread.forked_from_id = meta_line.meta.forked_from_id;
+        thread.parent_thread_id = meta_line.meta.parent_thread_id;
+        thread.history_mode = meta_line.meta.history_mode;
+        if let Some(model_provider) = meta_line
+            .meta
+            .model_provider
+            .filter(|provider| !provider.is_empty())
+        {
+            thread.model_provider = model_provider;
+        }
     }
     if thread.history_mode == ThreadHistoryMode::Legacy
         && let Ok(Some(name)) =
@@ -387,14 +415,46 @@ async fn read_thread_from_rollout_path(
 }
 
 pub(super) async fn load_history_items(
+    codex_home: &std::path::Path,
     path: &std::path::Path,
 ) -> ThreadStoreResult<Vec<codex_rollout::RolloutItem>> {
-    let (items, _, _) = RolloutRecorder::load_rollout_items(path)
-        .await
-        .map_err(|err| ThreadStoreError::Internal {
-            message: format!("failed to load thread history {}: {err}", path.display()),
-        })?;
-    Ok(items)
+    let (lines, _, parse_errors) =
+        RolloutRecorder::load_rollout_lines(path)
+            .await
+            .map_err(|err| ThreadStoreError::Internal {
+                message: format!("failed to load thread history {}: {err}", path.display()),
+            })?;
+    if lines
+        .iter()
+        .any(|line| matches!(line.item, codex_rollout::RolloutItem::RolloutReference(_)))
+    {
+        if parse_errors != 0
+            && lines.first().is_some_and(|line| {
+                matches!(
+                    &line.item,
+                    codex_rollout::RolloutItem::SessionMeta(meta)
+                        if meta.meta.history_mode != ThreadHistoryMode::Legacy
+                )
+            })
+        {
+            return Err(ThreadStoreError::Internal {
+                message: format!(
+                    "failed to materialize thread history {}: rollout contains {parse_errors} invalid record(s)",
+                    path.display()
+                ),
+            });
+        }
+        return codex_rollout::materialize_recent_rollout_lines_from(codex_home, lines)
+            .await
+            .map(|lines| lines.into_iter().map(|line| line.item).collect())
+            .map_err(|err| ThreadStoreError::Internal {
+                message: format!(
+                    "failed to materialize thread history {}: {err}",
+                    path.display()
+                ),
+            });
+    }
+    Ok(lines.into_iter().map(|line| line.item).collect())
 }
 
 async fn read_sqlite_metadata(

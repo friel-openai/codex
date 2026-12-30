@@ -364,6 +364,7 @@ fn conversation_text_from_item(item: &RolloutItem) -> Option<String> {
         }
         RolloutItem::DynamicToolsUpdated { .. }
         | RolloutItem::SessionMeta(_)
+        | RolloutItem::RolloutReference(_)
         | RolloutItem::TurnContext(_)
         | RolloutItem::EventMsg { .. }
         | RolloutItem::ResponseItem(_)
