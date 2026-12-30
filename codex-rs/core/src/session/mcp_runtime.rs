@@ -321,7 +321,9 @@ impl Session {
                         )
                         .await
                     else {
-                        recovery.revoke();
+                        self.services
+                            .turn_environments
+                            .revoke_failed_discovery(recovery);
                         return None;
                     };
                     if servers.iter().all(|(_, server)| !server.enabled) {
@@ -605,6 +607,11 @@ impl Session {
                         %error,
                         "failed to discover executor-local MCP servers"
                     );
+                    if let Some(recovery) = &selected.initial_recovery {
+                        self.services
+                            .turn_environments
+                            .revoke_failed_discovery(recovery);
+                    }
                     continue;
                 }
             };
