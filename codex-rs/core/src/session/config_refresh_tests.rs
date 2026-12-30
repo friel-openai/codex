@@ -12,6 +12,128 @@ use codex_exec_server::LOCAL_FS;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication() {
+    use crate::config::DesktopMcpUpdate;
+    use codex_config::CloudConfigBundleBindingStatus;
+    use serde_json::json;
+    use wiremock::ResponseTemplate;
+
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/mcp"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer fixture",
+        ))
+        .respond_with(|http: &wiremock::Request| {
+            let request: serde_json::Value = http.body_json().unwrap();
+            let id = &request["id"];
+            let result = match request["method"].as_str() {
+                Some("initialize") => json!({
+                    "protocolVersion": "2025-11-25",
+                    "serverInfo": {"name": "desktop", "version": "1"},
+                    "capabilities": {"tools": {}},
+                }),
+                Some("tools/list") => json!({"tools": []}),
+                Some("server/discover") => {
+                    return ResponseTemplate::new(200).set_body_json(json!({
+                        "jsonrpc": "2.0", "id": id,
+                        "error": {"code": -32601, "message": "method not found"},
+                    }));
+                }
+                _ => return ResponseTemplate::new(202),
+            };
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+        })
+        .mount(&server)
+        .await;
+    let (session, _) = make_session_and_context().await;
+    let session = Arc::new(session);
+    let policy = CloudConfigBundlePolicy::default();
+    let mut cloud = CloudConfigBundleSnapshot {
+        bundle: Ok(None),
+        binding: None,
+        config_server: None,
+    };
+    policy.publish_snapshot(&mut cloud);
+    let mut config = session.get_config().await.as_ref().clone();
+    config.config_layer_stack = config
+        .config_layer_stack
+        .with_cloud_config_binding(cloud.binding.take());
+    session
+        .state
+        .lock()
+        .await
+        .session_configuration
+        .original_config_do_not_use = Arc::new(config);
+    let settings = session.thread_settings_snapshot().await;
+    let mut registration = toml::toml! {
+        enabled_tools = ["create_thread"]
+        default_tools_approval_mode = "prompt"
+        http_headers.Authorization = "Bearer fixture"
+    };
+    registration.insert("url".into(), format!("{}/mcp", server.uri()).into());
+    let attach = DesktopMcpUpdate::prepare(
+        session.get_config().await,
+        settings.clone(),
+        registration.clone().into(),
+    )
+    .unwrap();
+    session
+        .reattach_desktop_mcp(&attach, &attach.next)
+        .await
+        .unwrap();
+    let echo = DesktopMcpUpdate::prepare(
+        session.get_config().await,
+        settings.clone(),
+        registration.into(),
+    )
+    .unwrap();
+
+    // The original requirements return at a new revision. Neither a suspended
+    // binding nor another policy source is a valid successor.
+    let changed =
+        CloudConfigBundleFixture::enterprise_requirement("guardian_policy_config = 'next'")
+            .into_bundle();
+    policy.observe_remote_bundle(&changed).unwrap();
+    assert!(
+        session
+            .reattach_desktop_mcp(&echo, &echo.next)
+            .await
+            .is_err()
+    );
+    policy
+        .observe_remote_bundle(&codex_config::CloudConfigBundle::default())
+        .unwrap();
+    policy.publish_snapshot(&mut cloud);
+    let mut latest = echo.next.as_ref().clone();
+    let binding = cloud.binding.take();
+    CloudConfigBundlePolicy::default().publish_snapshot(&mut cloud);
+    latest.config_layer_stack = latest
+        .config_layer_stack
+        .with_cloud_config_binding(cloud.binding.take());
+    assert!(session.reattach_desktop_mcp(&echo, &latest).await.is_err());
+    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
+
+    latest.config_layer_stack = latest.config_layer_stack.with_cloud_config_binding(binding);
+    session.reattach_desktop_mcp(&echo, &latest).await.unwrap();
+    let refreshed = session.get_config().await;
+    assert!(!Arc::ptr_eq(&refreshed, &echo.owner));
+    assert_eq!(
+        refreshed
+            .config_layer_stack
+            .cloud_config_binding()
+            .unwrap()
+            .read()
+            .status,
+        CloudConfigBundleBindingStatus::Current
+    );
+    assert_eq!(session.thread_settings_snapshot().await, settings);
+    assert!(session.reattach_desktop_mcp(&echo, &latest).await.is_err());
+}
+
+#[tokio::test]
 async fn guardian_refresh_reports_a_suspended_live_update() -> anyhow::Result<()> {
     struct TestPolicyLoader {
         home: AbsolutePathBuf,
