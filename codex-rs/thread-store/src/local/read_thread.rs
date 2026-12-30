@@ -153,6 +153,7 @@ pub(super) async fn read_thread(
                 && (include_archived || rollout_thread.archived_at.is_none())
                 && !rollout_thread.preview.is_empty()
             {
+                rollout_thread.created_at = thread.created_at;
                 rollout_thread.recency_at = thread.recency_at;
                 rollout_thread.section = thread.section;
                 rollout_thread.section_position = thread.section_position;
@@ -275,6 +276,13 @@ pub(super) async fn read_thread_by_rollout_path(
             metadata.archived_at = thread.archived_at;
             thread = stored_thread_from_sqlite_metadata(store, metadata).await?;
         } else {
+            let current_rollout =
+                resolve_requested_rollout_path(store, metadata.rollout_path.clone())
+                    .await
+                    .is_ok_and(|metadata_path| metadata_path == path);
+            if current_rollout {
+                thread.created_at = metadata.created_at;
+            }
             thread.recency_at = metadata.recency_at;
             thread.section = metadata.section;
             thread.section_position = metadata.section_position;
@@ -283,11 +291,7 @@ pub(super) async fn read_thread_by_rollout_path(
             thread.daybreak_enabled = metadata.daybreak_enabled;
             thread.model = metadata.model;
             thread.reasoning_effort = metadata.reasoning_effort;
-            if !metadata.cwd.as_os_str().is_empty()
-                && resolve_requested_rollout_path(store, metadata.rollout_path)
-                    .await
-                    .is_ok_and(|metadata_rollout_path| metadata_rollout_path == path)
-            {
+            if !metadata.cwd.as_os_str().is_empty() && current_rollout {
                 thread.cwd = metadata.cwd;
                 thread.permission_profile = permission_profile_from_metadata_value(
                     &metadata.sandbox_policy,
