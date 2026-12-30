@@ -436,6 +436,54 @@ async fn desktop_rotates_a_still_connected_endpoint_and_credentials() -> Result<
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn desktop_rotates_to_an_authenticated_socket_and_honors_disable() -> Result<()> {
+    let prior_token = "Bearer synthetic-prior-session";
+    let prior = desktop_server(prior_token).await;
+    let mut old = registration(&prior);
+    old["http_headers"]["Authorization"] = json!(prior_token);
+    let mut chat = Rejoin::after_restart(
+        Some(json!({"mcp_servers.codex_app": old})),
+        &["create_thread", "create_thread"],
+    )
+    .await?;
+    chat.resume(None).await?;
+    chat.assert_connected("codex_app", &prior).await?;
+
+    let id = uuid::Uuid::now_v7();
+    let path =
+        codex_uds::prepare_shared_daemon_socket_directory()?.join(format!("desktop-{id}.sock"));
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    let _socket = tempfile::TempPath::try_from_path(path)?;
+
+    // Forward the socket bytes unchanged so wiremock checks the new bearer and /mcp path.
+    let next = desktop_server(AUTHORIZATION).await;
+    let addr = *next.address();
+    let _proxy = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        while let Ok((mut socket, _)) = listener.accept().await {
+            connections.spawn(async move {
+                let mut http = tokio::net::TcpStream::connect(addr).await?;
+                tokio::io::copy_bidirectional(&mut socket, &mut http).await
+            });
+        }
+    }));
+    let mut registration = registration(&next);
+    registration["url"] = json!(format!("codex-desktop://{id}"));
+    chat.resume(Some(registration)).await?;
+    let rows = chat.status("codex_app").await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["runtimeStatus"], "connected");
+    chat.run_turn(/*allowed*/ true).await?;
+
+    chat.resume(Some(json!({"enabled": false}))).await?;
+    chat.run_turn(/*allowed*/ false).await?;
+    assert_eq!(request_count(&prior, "tools/call").await, 0);
+    assert_eq!(request_count(&next, "tools/call").await, 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn desktop_rotation_invalidates_an_outstanding_tool_approval() -> Result<()> {
     let prior = desktop_server(AUTHORIZATION).await;
