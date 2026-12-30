@@ -60,6 +60,34 @@ impl McpRefresh {
             .is_empty()
     }
 
+    /// A discovery error can be retried even when nothing changed. Failed publication
+    /// cannot: it needs positive evidence of a credential refresh, not a policy change.
+    /// In both cases the caller must also check the original account generation.
+    pub(super) fn permits_worker_retry(&self, discovery_failed: bool) -> bool {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if pending.is_empty() {
+            return discovery_failed;
+        }
+        let mut credentials = false;
+        for reason in pending.iter() {
+            match reason {
+                McpRefreshReason::AccountAuthReloaded
+                | McpRefreshReason::AccountLoginCompleted
+                | McpRefreshReason::AuthChangeNotification
+                | McpRefreshReason::RuntimeAuthChanged => credentials = true,
+                // Login also refreshes these. Neither by itself explains an
+                // interrupted publication; a changed config is a different reason.
+                McpRefreshReason::AccountPluginCacheChanged
+                | McpRefreshReason::McpConfigReapplied => {}
+                _ => return false,
+            }
+        }
+        credentials
+    }
+
     /// Completes an admission only if no newer MCP invalidation has been recorded.
     pub(super) fn with_no_pending(&self, complete: impl FnOnce() -> bool) -> bool {
         let pending = self
@@ -155,6 +183,7 @@ pub(super) struct McpRefreshInvalidationGuard<'a> {
 impl McpRefreshInvalidationGuard<'_> {
     pub(super) fn reloads_admitted_workers(&self) -> bool {
         self.reasons.contains(&McpRefreshReason::McpConfigReloaded)
+            || self.reasons.contains(&McpRefreshReason::McpConfigReapplied)
             || self
                 .reasons
                 .contains(&McpRefreshReason::ExplicitInvalidation)
