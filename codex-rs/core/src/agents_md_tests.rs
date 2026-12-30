@@ -1476,6 +1476,76 @@ async fn project_doc_byte_limit_is_shared_across_environments() {
 }
 
 #[tokio::test]
+async fn repeated_verified_hierarchy_fits_once_without_sharing_admission() {
+    let root = tempfile::tempdir().expect("root");
+    fs::create_dir(root.path().join(".git")).unwrap();
+    fs::write(root.path().join("AGENTS.md"), "parent").unwrap();
+    let nested = root.path().join("nested");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("AGENTS.md"), "child").unwrap();
+    let mut config = make_config(&root, /*limit*/ 11, /*instructions*/ None).await;
+    config.cwd = nested.abs();
+    let mut environments = resolved_local_environments([
+        ("a", config.cwd.clone()),
+        ("b", config.cwd.clone()),
+        ("c", config.cwd.clone()),
+    ]);
+    let mut verified = Vec::new();
+    for slot in &mut environments.environments[1..] {
+        let TurnEnvironmentState::Ready(worker) = slot else {
+            panic!("ready worker");
+        };
+        let docs = verify_remote_project_instructions(&config, worker)
+            .await
+            .expect("each worker must verify independently");
+        worker.verified_project_instructions = Some(Arc::new(docs.clone()));
+        verified.push(docs);
+    }
+    let mut loaded = load_project_instructions(&config, &environments, &mut Vec::new())
+        .await
+        .expect("an exact duplicate costs no further project bytes");
+    let rendered = loaded.text();
+    assert_eq!(rendered.matches("parent\n\nchild").count(), 1);
+    for name in ["a", "b", "c"] {
+        assert!(rendered.contains(&format!("for `{name}` with root {}", nested.display())));
+    }
+    assert_eq!(loaded.sources().count(), 6);
+    for docs in &verified {
+        assert!(loaded.includes_project_entries(docs));
+    }
+    loaded.remove_project_entries("b");
+    assert!(!loaded.includes_project_entries(&verified[0]));
+    assert!(loaded.includes_project_entries(&verified[1]));
+    assert!(loaded.can_include_project_entries(&verified[0], 11));
+    assert!(!loaded.can_include_project_entries(&verified[0], 10));
+    let mut changed = verified[0].clone();
+    changed.entries[1].contents = "other".into();
+    assert!(!loaded.can_include_project_entries(&changed, 21));
+    assert!(loaded.can_include_project_entries(&changed, 22));
+    let TurnEnvironmentState::Ready(worker) = &mut environments.environments[1] else {
+        panic!("ready worker");
+    };
+    worker.verified_project_instructions = Some(Arc::new(changed));
+    let err = load_project_instructions(&config, &environments, &mut Vec::new())
+        .await
+        .expect_err("the changed hierarchy still requires a full reservation");
+    assert!(
+        err.get_ref()
+            .unwrap()
+            .is::<VerifiedInstructionBudgetExceeded>()
+    );
+    let mut distinct = verified[0].clone();
+    if let InstructionProvenance::Project { source_path, .. } = &mut distinct.entries[0].provenance
+    {
+        *source_path = PathUri::from_abs_path(&root.abs().join("AGENTS.override.md"));
+    }
+    assert!(!loaded.can_include_project_entries(&distinct, 11));
+    let mut partial = verified[0].clone();
+    partial.entries.pop();
+    assert!(!loaded.can_include_project_entries(&partial, 11));
+}
+
+#[tokio::test]
 async fn verified_secondary_requires_complete_instructions_within_shared_budget() {
     let primary = tempfile::tempdir().expect("primary tempdir");
     let secondary = tempfile::tempdir().expect("secondary tempdir");
