@@ -80,6 +80,17 @@ pub fn parse_rollout_item(json: &str) -> serde_json::Result<RolloutItem> {
     serde_json::from_str::<Value>(json).and_then(serde_json::from_value)
 }
 
+/// Encodes a decoded rollout record for migration or repair. Records without image references
+/// keep Serde's original field order because their byte offsets and digests can already be stored.
+/// The image visitor borrows the record mutably but does not change it.
+pub fn encode_rollout_line_bytes(line: &mut RolloutLine) -> serde_json::Result<Vec<u8>> {
+    if rollout_image_references(std::slice::from_mut(&mut line.item)).is_empty() {
+        serde_json::to_vec(line)
+    } else {
+        encode_rollout_line(line).map(String::into_bytes)
+    }
+}
+
 /// Decodes a persisted rollout record without Serde's flattened-envelope buffering.
 ///
 /// With `serde_json/arbitrary_precision`, Serde's generic buffer cannot replay

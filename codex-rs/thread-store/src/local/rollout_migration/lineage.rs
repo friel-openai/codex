@@ -1894,7 +1894,7 @@ async fn inspect_source(
                 recovered_lines.into_iter().flatten().collect()
             }
         };
-        for line in decoded_lines {
+        for mut line in decoded_lines {
             if let RolloutItem::Compacted(compacted) = &line.item
                 && let Some(position) = compacted
                     .retained_context_replay
@@ -1929,7 +1929,8 @@ async fn inspect_source(
             {
                 let canonical = match (&prepared_context, line.ordinal) {
                     (Some(context), Some(ordinal)) => context.canonical_record(ordinal)?,
-                    _ => serde_json::to_vec(&line).map_err(migration_error)?,
+                    _ => codex_rollout::encode_rollout_line_bytes(&mut line)
+                        .map_err(migration_error)?,
                 };
                 canonical_paginated_suffix = canonical == raw.as_bytes();
             }

@@ -649,6 +649,46 @@ fn rewrite_preserves_unterminated_tail_and_projection() {
     );
 }
 
+#[tokio::test]
+async fn same_length_repair_keeps_compacted_image_references() -> std::io::Result<()> {
+    let home = tempfile::TempDir::new()?;
+    let thread = ThreadId::new();
+    let mut line = codex_rollout::decode_rollout_line(serde_json::json!({
+        "timestamp": "2026-01-01T00:00:00Z", "ordinal": 3, "type": "compacted",
+        "payload": {
+            "message": "original summary",
+            "replacement_history": [
+                {"type":"message","role":"user","content":[
+                    {"type":"input_image","image_url":"data:image/png;base64,aW1hZ2U="}
+                ]}
+            ]
+        }
+    }))?;
+    codex_rollout::externalize_rollout_images(
+        home.path(),
+        codex_rollout::RolloutImageOwner::new(thread.into(), thread),
+        std::slice::from_mut(&mut line.item),
+    )
+    .await?;
+    let source = codex_rollout::encode_rollout_line(&line)?;
+    let RolloutItem::Compacted(compacted) = &mut line.item else {
+        unreachable!("compaction fixture");
+    };
+    compacted.message = "summary".into();
+    let rewritten =
+        rewrite_rollout_jsonl_same_length(source.as_bytes(), std::slice::from_ref(&line))
+            .unwrap()
+            .unwrap();
+    assert_eq!(rewritten.len(), source.len());
+    let mut restored = codex_rollout::parse_rollout_line_bytes(&rewritten)?;
+    assert_eq!(
+        codex_rollout::rollout_image_references(std::slice::from_mut(&mut restored.item)).len(),
+        1
+    );
+    assert_eq!(serde_json::to_value(restored)?, serde_json::to_value(line)?);
+    Ok(())
+}
+
 #[test]
 fn generic_rewrite_rejects_identity_and_projector_changes() {
     let lines = vec![session_meta(AFFECTED_CLI_VERSION)];

@@ -193,6 +193,7 @@ fn remote_message_step(turn: &TurnContext, cwd: &str, roots: &[&str]) -> TurnEnv
         .collect();
     TurnEnvironmentSnapshot {
         environments: vec![TurnEnvironmentState::Ready(remote)],
+        inherited_default_secondaries: Vec::new(),
     }
 }
 

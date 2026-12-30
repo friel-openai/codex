@@ -2360,7 +2360,7 @@ fn user_history_cell_raw_lines_remain_unaligned_and_unstyled() {
         message: "copy\nthis".to_string(),
         text_elements: Vec::new(),
         local_image_paths: Vec::new(),
-        remote_image_urls: vec!["https://example.test/image.png".to_string()],
+        remote_image_urls: vec!["https://example.test/image.png".into()],
     };
 
     let raw = cell.raw_lines();
@@ -2382,7 +2382,7 @@ fn user_history_cell_alignment_preserves_logical_source_coordinates() {
                     .to_string(),
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
-            remote_image_urls: vec!["https://example.test/image.png".to_string()],
+            remote_image_urls: vec!["https://example.test/image.png".into()],
         };
         for width in [39, 80] {
             let lines = cell.display_hyperlink_lines(width);

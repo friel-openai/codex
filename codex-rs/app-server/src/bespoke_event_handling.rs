@@ -1637,6 +1637,7 @@ fn inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> Opti
             .unwrap_or_else(|| format!("item-{}", ThreadId::new())),
         text,
         phase: Some(MessagePhase::Commentary),
+        file_environment: None,
         moderation: None,
         delivery: None,
         questions: None,
@@ -4214,6 +4215,7 @@ mod tests {
                     id,
                     text,
                     phase,
+                    file_environment,
                     moderation,
                     delivery,
                     questions,
@@ -4228,6 +4230,7 @@ mod tests {
                     "Agent message: ready for review from /root/goal_supervisor"
                 );
                 assert_eq!(phase, Some(MessagePhase::Commentary));
+                assert_eq!(file_environment, None);
                 assert_eq!(moderation, None);
                 assert_eq!(delivery, None);
                 assert_eq!(memory_citation, None);

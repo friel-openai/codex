@@ -1194,7 +1194,7 @@ async fn expand_lines_with_root_path(
         }
 
         let path = resolve_rollout_reference_path(codex_home, &reference).await?;
-        let referenced_lines = if let Some(prefixes) = state.captured_prefixes.as_deref_mut() {
+        let mut referenced_lines = if let Some(prefixes) = state.captured_prefixes.as_deref_mut() {
             prefixes.load(path.as_path(), None, /*strict*/ true).await?
         } else {
             match state.cache.as_deref_mut() {
@@ -1219,6 +1219,11 @@ async fn expand_lines_with_root_path(
             .flatten();
         let referenced_predecessor_hint =
             native_predecessor_hint(codex_home, Some(&path), &referenced_meta.meta);
+        if let Some(prefixes) = state.captured_prefixes.as_deref() {
+            prefixes
+                .hydrate_images(codex_home, &path, &mut referenced_lines)
+                .await?;
+        }
         let filter_texts = compose_compacted_replacement_history_filter_texts(
             frame.inherited_filter_texts.as_deref(),
             reference

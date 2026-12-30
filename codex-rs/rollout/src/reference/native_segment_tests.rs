@@ -74,6 +74,7 @@ fn message_line(ordinal: u64) -> RolloutLine {
         ordinal: Some(ordinal),
         item: RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
             moderation: None,
+            file_environment: None,
             message: format!("message-{ordinal}"),
             phase: None,
             memory_citation: None,

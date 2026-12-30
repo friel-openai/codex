@@ -27,8 +27,8 @@ pub(super) mod turn_sources;
 mod uncertified_items;
 mod uncertified_root_head;
 
-pub use images::ImageHydration;
 pub(super) use bulk_projection::BulkProjection;
+pub use images::ImageHydration;
 pub(super) use projection_certificate::FileIdentity as ProjectionLeafIdentity;
 pub(super) use projection_certificate::ProjectionCertificate;
 pub(super) use projection_certificate::certificate_is_current;

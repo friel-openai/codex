@@ -3009,7 +3009,7 @@ async fn pooled_capture_retains_raw_catalog_snapshot_when_connector_tools_are_fi
     assert_eq!(cached_visible_tools, visible_tools);
     assert_eq!(
         catalog
-            .run_with_snapshot(&snapshot, || async { "captured raw catalog" })
+            .run_with_snapshot(&snapshot, async |_permit| { "captured raw catalog" })
             .await,
         Some("captured raw catalog")
     );
@@ -3023,7 +3023,7 @@ async fn pooled_capture_retains_raw_catalog_snapshot_when_connector_tools_are_fi
         .await?;
     assert_eq!(
         catalog
-            .run_with_snapshot(&snapshot, || async { "stale catalog" })
+            .run_with_snapshot(&snapshot, async |_permit| { "stale catalog" })
             .await,
         None
     );

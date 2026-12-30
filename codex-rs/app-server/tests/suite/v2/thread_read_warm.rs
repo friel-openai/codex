@@ -48,6 +48,7 @@ async fn complete_native_projection_reads_and_resumes_without_opening_ancestors(
                 cwd: Some(codex_home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;

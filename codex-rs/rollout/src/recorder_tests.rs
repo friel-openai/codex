@@ -1829,6 +1829,7 @@ async fn ordinary_shutdown_reports_file_sync_failure() -> std::io::Result<()> {
     // Flushing an idle socket succeeds, but it cannot be synced to disk.
     let (socket, _peer) = UnixStream::pair()?;
     let file = File::from(OwnedFd::from(socket));
+    let home = TempDir::new()?;
     let mut state = RolloutWriterState {
         writer_task: Arc::default(),
         writer: Some(JsonlWriter {
@@ -1837,7 +1838,11 @@ async fn ordinary_shutdown_reports_file_sync_failure() -> std::io::Result<()> {
         deferred_creation: false,
         sync_pending: false,
         directories_to_sync: Vec::new(),
-        pending_items: Vec::new(),
+        pending_items: VecDeque::new(),
+        codex_home: home.path().to_path_buf(),
+        image_owner: None,
+        sqlite: test_config(home.path()).sqlite,
+        image_db: tokio::sync::OnceCell::new(),
         meta: None,
         rollout_path: PathBuf::new(),
         ordinal_state: RolloutOrdinalState::Legacy,
@@ -3597,6 +3602,7 @@ async fn create_at_path_starts_at_explicit_paginated_ordinal() -> std::io::Resul
             base_instructions: BaseInstructions::default(),
             dynamic_tools: Vec::new(),
             initial_rollout_ordinal: 41,
+            image_mode: RolloutImageMode::Inline,
         },
     )
     .await?;
@@ -3671,7 +3677,11 @@ async fn paginated_writer_does_not_acknowledge_an_unsyncable_batch() -> std::io:
         deferred_creation: false,
         sync_pending: false,
         directories_to_sync: Vec::new(),
-        pending_items: Vec::new(),
+        pending_items: VecDeque::new(),
+        codex_home: home.path().to_path_buf(),
+        image_owner: None,
+        sqlite: test_config(home.path()).sqlite,
+        image_db: tokio::sync::OnceCell::new(),
         meta: None,
         rollout_path: home.path().join("rollout.jsonl"),
         ordinal_state: RolloutOrdinalState::Paginated { next: Some(1) },
@@ -3720,7 +3730,11 @@ async fn paginated_writer_stops_after_a_full_disk_without_reopening() -> std::io
         deferred_creation: false,
         sync_pending: false,
         directories_to_sync: Vec::new(),
-        pending_items: Vec::new(),
+        pending_items: VecDeque::new(),
+        codex_home: home.path().to_path_buf(),
+        image_owner: None,
+        sqlite: test_config(home.path()).sqlite,
+        image_db: tokio::sync::OnceCell::new(),
         meta: None,
         rollout_path: rollout_path.clone(),
         ordinal_state: RolloutOrdinalState::Paginated { next: Some(2) },

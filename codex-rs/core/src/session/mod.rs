@@ -3460,7 +3460,7 @@ impl Session {
             credential_masking_warning,
         ) = {
             let mut state = self.state.lock().await;
-            if state.shutting_down {
+            if self.shutting_down.is_cancelled() {
                 return Err(crate::config::ConstraintError::InvalidValue {
                     field_name: "thread settings",
                     candidate: "session is shutting down".to_string(),
@@ -3746,7 +3746,7 @@ impl Session {
         Vec<TurnEnvironmentSelection>,
         TurnEnvironmentSnapshot,
     ) {
-        let mut state = self.state.lock().await;
+        let state = self.state.lock().await;
         let configuration = &state.session_configuration;
         let bindings = self
             .services
@@ -3759,7 +3759,7 @@ impl Session {
             bindings,
         );
         // Configuration updates must not be accepted after this snapshot is saved.
-        state.shutting_down = true;
+        self.shutting_down.cancel();
         captured
     }
 
@@ -7146,7 +7146,7 @@ impl Session {
         if invalidate_reviews {
             std::mem::take(&mut state.history_reset).cancel();
         }
-        state.reasoning_effort_pin = ReasoningEffortPin::Compacted;
+        state.reasoning_effort_pin = ReasoningEffortPin::UseFirstRequest;
         state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
         if has_durable_writer {
             // A settings update queued behind `state` must not observe the restart fence after

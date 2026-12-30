@@ -137,6 +137,8 @@ impl Handler {
             kind: AgentCommunicationKind::Followup,
             sender_thread_id: session.thread_id,
             source_tool_call_id: message_source_tool_call_id(&session, &call_id),
+            // Legacy send_input can use synthetic paths that do not establish parentage.
+            predecessor: None,
         };
         let delivery = if args.interrupt {
             AgentInputDelivery::Interrupt
@@ -147,7 +149,7 @@ impl Handler {
             parent_turn_id: Some(turn.sub_id.clone()),
             root_turn_id: turn.turn_metadata_state.root_turn_id(),
             turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
-            cyber_access_program: turn.cyber_access_program,
+            cyber_access_program: explicit_program_for_agent(&turn),
             ..Default::default()
         };
         let result = match (resume_config, communication) {

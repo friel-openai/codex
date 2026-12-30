@@ -4,6 +4,7 @@ use crate::agent::api::AgentInput;
 use crate::agent::api::AgentTarget;
 use crate::agent::api::SendRequest;
 use crate::agent::child_config::build_agent_resume_config;
+use crate::agent::helper_daybreak::turn::explicit_program_for_agent;
 use crate::agent::types::AgentMessage;
 use crate::agent::types::MessageDeliveryMode;
 use crate::tools::context::ToolCallSource;
@@ -75,13 +76,14 @@ async fn handle_followup_parent(
             input: AgentInput::Message {
                 message,
                 mode: MessageDeliveryMode::TriggerTurn,
+                source_response_id: step_context.source_response_id.get().cloned(),
                 source_tool_call_id: message_source_tool_call_id(&session, &call_id),
             },
             start_options: TurnStartOptions {
                 parent_turn_id: Some(turn.sub_id.clone()),
                 root_turn_id: turn.turn_metadata_state.root_turn_id(),
                 turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
-                cyber_access_program: turn.cyber_access_program,
+                cyber_access_program: explicit_program_for_agent(&turn),
                 ..Default::default()
             },
         })

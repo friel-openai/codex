@@ -1685,6 +1685,18 @@ SELECT
 
     #[tokio::test]
     async fn delete_thread_removes_materialized_thread_history() {
+        use codex_protocol::items::AgentMessageContent;
+        use codex_protocol::items::AgentMessageItem;
+        use codex_protocol::items::TurnItem;
+        use codex_protocol::protocol::EventMsg;
+        use codex_protocol::protocol::ItemCompletedEvent;
+        use codex_protocol::protocol::TurnCompleteEvent;
+        use codex_protocol::protocol::TurnStartedEvent;
+        use codex_protocol::realtime::RealtimeItem;
+        use codex_protocol::realtime::RealtimeItemContent;
+
+        use crate::AppendThreadItemsParams;
+
         let home = TempDir::new().expect("temp dir");
         let config = test_config(home.path());
         let state_db = codex_state::StateRuntime::init(
@@ -1709,34 +1721,19 @@ SELECT
         .await
         .expect("open thread history db");
         let thread_id_string = thread_id.to_string();
-        sqlx::query(
-            "INSERT INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, 'turn-1', 1, 'completed')",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert turn");
-        sqlx::query(
-            "INSERT INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json) VALUES (?, 'turn-1', 'item-1', 2, 1, '{}')",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert item");
-        sqlx::query(
-            "INSERT INTO thread_realtime_items (thread_id, item_id, rollout_ordinal, created_at_ms, item_type, item_json) VALUES (?, 'realtime-1', 3, 1, 'realtime_session_started', '{}')",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert realtime item");
-        sqlx::query(
-            "INSERT INTO thread_history_projection_state (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, 3, 3)",
-        )
-        .bind(thread_id_string.as_str())
-        .execute(&pool)
-        .await
-        .expect("insert projection state");
+        let history_counts = || {
+            sqlx::query_as::<_, (i64, i64, i64, i64)>(
+                r#"
+SELECT
+    (SELECT COUNT(*) FROM thread_turns WHERE thread_id = ?1),
+    (SELECT COUNT(*) FROM thread_items WHERE thread_id = ?1),
+    (SELECT COUNT(*) FROM thread_realtime_items WHERE thread_id = ?1),
+    (SELECT COUNT(*) FROM thread_history_projection_state WHERE thread_id = ?1)
+                "#,
+            )
+            .bind(thread_id_string.as_str())
+            .fetch_one(&pool)
+        };
 
         store
             .resume_thread(ResumeThreadParams {
@@ -1754,6 +1751,63 @@ SELECT
             })
             .await
             .expect("resume paginated writer before deletion");
+        // The checkpoint and its projected rows must describe the same durable rollout.
+        store
+            .append_items(AppendThreadItemsParams {
+                thread_id,
+                items: vec![
+                    RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                        turn_attribution: None,
+                        turn_id: "turn-1".into(),
+                        client_turn_id: None,
+                        root_turn_id: None,
+                        trace_id: None,
+                        started_at: Some(10),
+                        model_context_window: None,
+                        collaboration_mode_kind: Default::default(),
+                    })),
+                    RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+                        thread_id,
+                        turn_id: "turn-1".into(),
+                        item: TurnItem::AgentMessage(AgentMessageItem {
+                            id: "item-1".into(),
+                            content: vec![AgentMessageContent::Text {
+                                text: "answer".into(),
+                            }],
+                            file_environment: None,
+                            moderation: None,
+                            phase: None,
+                            memory_citation: None,
+                            delivery: None,
+                            questions: None,
+                        }),
+                        started_at_ms: Some(10_000),
+                        completed_at_ms: 11_000,
+                        content_token_count: None,
+                    })),
+                    RolloutItem::RealtimeItem(RealtimeItem {
+                        id: "realtime-1".into(),
+                        realtime_session_id: "voice".into(),
+                        observed_at_ms: Some(12_000),
+                        content: RealtimeItemContent::RealtimeSessionStarted,
+                    }),
+                    RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+                        root_turn_id: None,
+                        turn_id: "turn-1".into(),
+                        client_turn_id: None,
+                        last_agent_message: None,
+                        error: None,
+                        started_at: Some(10),
+                        completed_at: Some(20),
+                        duration_ms: Some(10_000),
+                        time_to_first_token_ms: None,
+                    })),
+                ],
+            })
+            .await
+            .expect("write materialized history");
+        store.flush_thread(thread_id).await.expect("flush rollout");
+        assert_eq!(history_counts().await.expect("seed history"), (1, 1, 1, 1));
         let lock_path = home
             .path()
             .join("thread-writer-locks")
@@ -1781,22 +1835,7 @@ SELECT
             Err(ThreadStoreError::ThreadNotFound { thread_id: deleted }) if deleted == thread_id
         ));
 
-        let counts = sqlx::query_as::<_, (i64, i64, i64, i64)>(
-            r#"
-SELECT
-    (SELECT COUNT(*) FROM thread_turns WHERE thread_id = ?),
-    (SELECT COUNT(*) FROM thread_items WHERE thread_id = ?),
-    (SELECT COUNT(*) FROM thread_realtime_items WHERE thread_id = ?),
-    (SELECT COUNT(*) FROM thread_history_projection_state WHERE thread_id = ?)
-            "#,
-        )
-        .bind(thread_id_string.as_str())
-        .bind(thread_id_string.as_str())
-        .bind(thread_id_string.as_str())
-        .bind(thread_id_string.as_str())
-        .fetch_one(&pool)
-        .await
-        .expect("read remaining history rows");
+        let counts = history_counts().await.expect("read remaining history rows");
         assert_eq!(counts, (0, 0, 0, 0));
     }
 

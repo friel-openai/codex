@@ -6,6 +6,7 @@ use super::TurnContext;
 use super::TurnInput;
 use crate::PendingAgentMessage;
 use crate::agent_communication::AgentCommunicationContext;
+use crate::agent_communication::SamplingPredecessor;
 use crate::independent_thread::retention::is_independent_thread_message;
 use codex_history::ResponseItemEnvelope;
 use codex_history::RolloutItem;
@@ -278,7 +279,7 @@ impl Session {
         input: &TurnInput,
         turn_id: &str,
     ) -> CodexResult<Option<Receipt>> {
-        let TurnInput::FunctionCallOutput(output) = input else {
+        let TurnInput::FunctionCallOutput { item: output, .. } = input else {
             return Ok(None);
         };
         let Some(id) = output.item.id().filter(|id| id.starts_with("fco_mail_")) else {
@@ -484,7 +485,10 @@ impl Session {
                 return Err(storage_error("agent mail identity mismatch"));
             }
             communication.trigger_turn = false;
-            unread.push(PendingAgentMessage::from(communication));
+            // The inbox stores no issuing response ID. Do not claim complete sampling lineage.
+            let mut message = PendingAgentMessage::from(communication);
+            message.predecessor = Some(SamplingPredecessor(None));
+            unread.push(message);
         }
         self.input_queue.restore_mailbox(unread).await;
         Ok(())
@@ -533,7 +537,14 @@ mod tests {
                 internal_chat_message_metadata_passthrough: None,
             });
             let receipt = session
-                .accept_independent_mail(&TurnInput::FunctionCallOutput(item.clone()), "test-turn")
+                .accept_independent_mail(
+                    &TurnInput::FunctionCallOutput {
+                        item: item.clone(),
+                        kind: None,
+                        is_steer: false,
+                    },
+                    "test-turn",
+                )
                 .await?
                 .unwrap();
             assert!(receipt.inserted);

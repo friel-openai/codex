@@ -62,6 +62,8 @@ async fn goal_supervisor_alias_guidance_survives_fork_and_segmented_cold_resume_
         model.model_messages.get_or_insert_default().token_budget = Some(ModelTokenBudgetConfig {
             enabled: false,
             use_history_notes_extension: false,
+            history_notes_tools_in_code_mode: false,
+            history_notes_api_version: None,
             reminder_threshold_tokens: 6_144,
             reminder_message_template: "Alias reminder: {n_remaining} tokens remain.".into(),
             guidance_message: guidance.into(),

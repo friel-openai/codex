@@ -626,7 +626,7 @@ impl Session {
             if current.parent_thread_id.is_some() {
                 return Err("Desktop MCP must be configured on the owning thread");
             }
-            if state.shutting_down
+            if self.shutting_down.is_cancelled()
                 || !Arc::ptr_eq(&current.original_config_do_not_use, expected)
                 || current.thread_settings_snapshot(&current.environments) != update.settings
             {

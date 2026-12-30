@@ -11,6 +11,11 @@ use serde::de::Error as _;
 use serde_json::Value;
 
 pub(super) fn decode(value: Value) -> serde_json::Result<RolloutLine> {
+    // Only the disk decoder binds image references to typed slots. It also strips
+    // private tokens supplied directly in a payload instead of the images envelope.
+    if value.get("images").is_some() {
+        return codex_rollout::decode_rollout_line(value);
+    }
     let kind = value.get("type").and_then(Value::as_str);
     if kind == Some("event_msg")
         && value
@@ -33,7 +38,7 @@ pub(super) fn decode(value: Value) -> serde_json::Result<RolloutLine> {
     if !matches!(
         kind,
         Some("response_item" | "turn_context" | "compacted" | "event_msg")
-    ) || !has_only_content_safe_numbers(&value)
+    ) || !can_decode_content_directly(&value)
     {
         return codex_rollout::decode_rollout_line(value);
     }
@@ -79,12 +84,13 @@ pub(super) fn decode(value: Value) -> serde_json::Result<RolloutLine> {
 
 /// Signed and unsigned 64-bit integers survive Serde's Content buffer without conversion.
 /// Floating-point lexemes and wider integers keep the old decoder, including ignored fields.
-fn has_only_content_safe_numbers(value: &Value) -> bool {
+fn can_decode_content_directly(value: &Value) -> bool {
     match value {
         Value::Number(number) => number.is_i64() || number.is_u64(),
-        Value::Array(values) => values.iter().all(has_only_content_safe_numbers),
-        Value::Object(fields) => fields.values().all(has_only_content_safe_numbers),
-        Value::Null | Value::Bool(_) | Value::String(_) => true,
+        Value::Array(values) => values.iter().all(can_decode_content_directly),
+        Value::Object(fields) => fields.values().all(can_decode_content_directly),
+        Value::String(value) => !codex_rollout::is_rollout_image_reference(value.as_bytes()),
+        Value::Null | Value::Bool(_) => true,
     }
 }
 

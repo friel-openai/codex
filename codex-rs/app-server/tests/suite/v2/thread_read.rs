@@ -1214,6 +1214,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
                 cwd: Some(codex_home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -1245,6 +1246,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
                         thread_id,
                         turn_id: turn_id.clone(),
                         item: CoreTurnItem::AgentMessage(AgentMessageItem {
+                            file_environment: None,
                             moderation: None,
                             questions: None,
                             id: format!("agent-{index}"),
@@ -1295,6 +1297,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
                         thread_id,
                         turn_id: format!("turn-{index}"),
                         item: CoreTurnItem::AgentMessage(AgentMessageItem {
+                            file_environment: None,
                             moderation: None,
                             questions: None,
                             id: format!("agent-{index}"),
@@ -1824,6 +1827,7 @@ async fn paginated_resume_without_index_does_not_open_obsolete_predecessor() -> 
                 cwd: Some(codex_home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -1838,6 +1842,7 @@ async fn paginated_resume_without_index_does_not_open_obsolete_predecessor() -> 
                 thread_id,
                 items: vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
                     AgentMessageEvent {
+                        file_environment: None,
                         moderation: None,
                         questions: None,
                         message: format!("obsolete {index}"),
@@ -1872,6 +1877,7 @@ async fn paginated_resume_without_index_does_not_open_obsolete_predecessor() -> 
             thread_id,
             "latest-turn",
             CoreTurnItem::AgentMessage(AgentMessageItem {
+                file_environment: None,
                 moderation: None,
                 questions: None,
                 id: "latest-agent".to_string(),
@@ -2076,6 +2082,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
                 cwd: Some(codex_home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -2087,6 +2094,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
             thread_id,
             items: vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
                 AgentMessageEvent {
+                    file_environment: None,
                     moderation: None,
                     questions: None,
                     message: "must not be read".to_string(),
@@ -2115,6 +2123,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
             ..Default::default()
         })),
         RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
+            file_environment: None,
             moderation: None,
             questions: None,
             message: "previous answer".to_string(),
@@ -2147,6 +2156,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
             thread_id,
             items: vec![
                 RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
+                    file_environment: None,
                     moderation: None,
                     questions: None,
                     message: "latest answer".to_string(),
@@ -2326,6 +2336,7 @@ async fn rotated_legacy_fork_turns_list_preserves_inherited_parent_turns() -> Re
                 cwd: Some(codex_home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         }
     };
@@ -2345,6 +2356,7 @@ async fn rotated_legacy_fork_turns_list_preserves_inherited_parent_turns() -> Re
                     ..Default::default()
                 })),
                 RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
+                    file_environment: None,
                     moderation: None,
                     questions: None,
                     message: "inherited parent answer".to_string(),
@@ -2459,6 +2471,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
                 cwd: Some(codex_home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -2470,6 +2483,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
             thread_id,
             items: vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
                 AgentMessageEvent {
+                    file_environment: None,
                     moderation: None,
                     questions: None,
                     message: "must not be read".to_string(),
@@ -2498,6 +2512,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
                         ..Default::default()
                     })),
                     RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
+                        file_environment: None,
                         moderation: None,
                         questions: None,
                         message: format!("answer {index}"),
@@ -2801,6 +2816,7 @@ async fn assert_thread_turns_list_same_thread_segment_limit(
                 ..Default::default()
             })),
             RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
+                file_environment: None,
                 moderation: None,
                 questions: None,
                 message: format!("answer {index}"),
@@ -2945,6 +2961,7 @@ async fn frodex_history_apis_ignore_deleted_sixth_segment() -> Result<()> {
                 ..Default::default()
             })),
             RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
+                file_environment: None,
                 moderation: None,
                 questions: None,
                 message: format!("answer {index}"),
@@ -3106,6 +3123,7 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
                 cwd: Some(codex_home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -3166,6 +3184,7 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
                 ..Default::default()
             })),
             RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
+                file_environment: None,
                 moderation: None,
                 questions: None,
                 message: format!("{text} answer"),
@@ -3551,6 +3570,7 @@ async fn thread_turns_list_reuses_legacy_reference_depths_without_changing_histo
                 cwd: Some(codex_home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -3572,6 +3592,7 @@ async fn thread_turns_list_reuses_legacy_reference_depths_without_changing_histo
                         ..Default::default()
                     })),
                     RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
+                        file_environment: None,
                         moderation: None,
                         questions: None,
                         message: "x".repeat(1024),
@@ -5490,7 +5511,7 @@ async fn compatibility_cursors_keep_images_inline_when_deferral_is_requested() -
             client_id: Some("message".to_string()),
             content: vec![codex_protocol::user_input::UserInput::Image {
                 image: codex_protocol::models::ImageReference::Inline {
-                    image_url: url.to_string(),
+                    image_url: url.into(),
                 },
                 detail: None,
             }],

@@ -32,6 +32,7 @@ use codex_protocol::protocol::WorldStateItem;
 use codex_protocol::user_input::UserInput;
 use codex_rollout::CertifiedSegmentStateCheckpoint;
 use codex_rollout::CompactedItem;
+use codex_rollout::RolloutImageMode;
 use codex_rollout::RolloutItem;
 use codex_rollout::RolloutLine;
 use codex_rollout::RolloutRecorder;
@@ -496,6 +497,73 @@ async fn committed_checkpoint_reopen_failure_recovers_without_duplicate_replacem
 }
 
 #[tokio::test]
+async fn paginated_checkpoint_and_recovered_writer_preserve_image_mode_and_owner() {
+    let image = |url: &str| ResponseItem::Message {
+        id: None,
+        role: "user".to_string(),
+        content: vec![ContentItem::InputImage {
+            image: codex_protocol::models::ImageReference::Inline {
+                image_url: Arc::from(url),
+            },
+            detail: None,
+        }],
+        phase: None,
+        status: None,
+        encrypted_content: None,
+        internal_chat_message_metadata_passthrough: None,
+    };
+    for (mode, fallback) in [
+        (RolloutImageMode::BlobReferences, false),
+        (RolloutImageMode::BlobReferences, true),
+        (RolloutImageMode::Inline, false),
+    ] {
+        let home = TempDir::new().unwrap();
+        let store = Arc::new(state_backed_store(home.path()).await);
+        let thread_id = ThreadId::new();
+        let mut params = create_params(thread_id, ThreadHistoryMode::Paginated);
+        params.session_id = ThreadId::new().into();
+        let session_id = params.session_id;
+        params.metadata.rollout_image_mode = mode;
+        let live = LiveThread::create(store.clone(), params).await.unwrap();
+        live.persist(PersistContext::Standard).await.unwrap();
+        append_canonical_message(&store, thread_id, "source").await;
+        let path = store.live_rollout_path(thread_id).await.unwrap();
+        if fallback {
+            inject_next_segment_precommit_failure(thread_id);
+        } else {
+            inject_next_segment_reopen_failure(thread_id);
+        }
+        let checkpoint_url = "data:image/png;base64,aW1hZ2U=";
+        let next_url = "data:image/png;base64,aGVsbG8=";
+        let outcome = live
+            .persist_segment_checkpoint(FreezeRolloutSegmentParams::rotate_checkpoint(
+                certified_checkpoint_with_item("checkpoint", Some(image(checkpoint_url))),
+            ))
+            .await;
+        assert!(matches!(
+            outcome,
+            SegmentCheckpointPersistenceOutcome::Committed
+        ));
+        live.append_items(&[RolloutItem::ResponseItem(image(next_url).into())])
+            .await
+            .unwrap();
+        live.flush().await.unwrap();
+
+        let header = codex_rollout::read_session_meta_line(&path).await.unwrap().meta;
+        assert_eq!((header.session_id, header.id), (session_id, thread_id));
+        assert_eq!(header.history_base.is_none(), fallback);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let (items, _, errors) = RolloutRecorder::load_rollout_items(&path).await.unwrap();
+        assert_eq!(errors, 0);
+        let hydrated = serde_json::to_string(&items).unwrap();
+        for url in [checkpoint_url, next_url] {
+            assert_eq!(raw.contains(url), mode.is_inline());
+            assert!(hydrated.contains(url));
+        }
+    }
+}
+
+#[tokio::test]
 async fn precommit_rotation_failure_atomically_appends_the_checkpoint_once() {
     let home = TempDir::new().expect("temp dir");
     let store = Arc::new(LocalThreadStore::new(
@@ -957,7 +1025,7 @@ async fn large_native_history_certifies_cold_page_and_retains_proof_across_rotat
     assert_eq!(items.items[1].item_id, "item-0-0-0");
     assert!(items.next_cursor.is_some());
     assert!(items.items[0].updated_at_ordinal > items.items[1].updated_at_ordinal);
-    assert!(String::from_utf8_lossy(&items.items[0].item_json).contains("updated"));
+    assert!(serde_json::to_string(&items.items[0].payload).unwrap().contains("updated"));
     let cursors = reader.resume_backwards_cursors(thread_id).await.unwrap();
     assert_eq!(cursors.0, page.backwards_cursor);
     assert!(cursors.1.is_some());
@@ -1029,7 +1097,10 @@ async fn native_replay_uses_the_same_proof_for_loaded_and_cold_oldest_pages() {
                 ..latest_native_turn(id)
             };
             let page = store.list_turns(params.clone()).await.unwrap();
-            let annotated = store.list_turns_with_sources(params, None).await.unwrap();
+            let annotated = store
+                .list_turns_with_sources(params, None, crate::ImageHydration::Eager)
+                .await
+                .unwrap();
             assert_eq!(page.turns[0].turn_id, "older");
             assert_eq!(page.turns.len(), size.min(2));
             assert_eq!(annotated.turns[0].turn_id, page.turns[0].turn_id);
@@ -1141,6 +1212,8 @@ async fn native_replay_accepts_only_known_legacy_payloads_and_delivered_prompts(
         [
             completed(TurnItem::FunctionCallOutput(FunctionCallOutputItem {
                 id: "opening".into(),
+                kind: None,
+                is_steer: false,
                 namespace: Some("agent".into()),
                 name: "automation_run".into(),
                 output: FunctionCallOutputBody::Text("scheduled prompt".into()),
@@ -1166,6 +1239,7 @@ async fn native_replay_accepts_only_known_legacy_payloads_and_delivered_prompts(
             })),
             completed(TurnItem::AgentMessage(AgentMessageItem {
                 id: "answer".into(),
+                file_environment: None,
                 content: vec![AgentMessageContent::Text {
                     text: "answer".into(),
                 }],
@@ -1227,6 +1301,8 @@ async fn native_replay_accepts_only_known_legacy_payloads_and_delivered_prompts(
             items: vec![completed(TurnItem::FunctionCallOutput(
                 FunctionCallOutputItem {
                     id: "opening".into(),
+                    kind: None,
+                    is_steer: false,
                     namespace: None,
                     name: "read".into(),
                     output: FunctionCallOutputBody::Text("ordinary result".into()),
@@ -2574,7 +2650,7 @@ async fn projection_rebuild_retries_after_concurrent_append_and_rotation() {
     ]) {
         assert_eq!(turn.items.len(), 1);
         let item: serde_json::Value =
-            serde_json::from_slice(&turn.items[0].item_json).expect("decode rebuilt user item");
+            serde_json::to_value(&turn.items[0].payload).expect("serialize rebuilt user item");
         assert_eq!(item["content"][0]["text"], expected);
     }
     let projection_id_count =
@@ -6301,31 +6377,33 @@ fn certified_checkpoint_with_replacement(
     message: &str,
     replacement_message: Option<&str>,
 ) -> CertifiedSegmentStateCheckpoint {
+    certified_checkpoint_with_item(
+        message,
+        replacement_message.map(|text| ResponseItem::Message {
+            id: None,
+            role: "user".to_string(),
+            content: vec![ContentItem::InputText {
+                text: text.to_string(),
+            }],
+            phase: None,
+            status: None,
+            encrypted_content: None,
+            internal_chat_message_metadata_passthrough: None,
+        }),
+    )
+}
+
+fn certified_checkpoint_with_item(
+    message: &str,
+    replacement: Option<ResponseItem>,
+) -> CertifiedSegmentStateCheckpoint {
     let window_id = codex_protocol::ContextWindowId::new_uuid_v7();
     let cwd: AbsolutePathBuf =
         serde_json::from_value(serde_json::json!("/tmp")).expect("absolute test cwd");
     CertifiedSegmentStateCheckpoint::new(
         CompactedItem {
             message: message.to_string(),
-            replacement_history: Some(
-                replacement_message
-                    .into_iter()
-                    .map(|text| {
-                        ResponseItem::Message {
-                            id: None,
-                            role: "user".to_string(),
-                            content: vec![ContentItem::InputText {
-                                text: text.to_string(),
-                            }],
-                            phase: None,
-                            status: None,
-                            encrypted_content: None,
-                            internal_chat_message_metadata_passthrough: None,
-                        }
-                        .into()
-                    })
-                    .collect(),
-            ),
+            replacement_history: Some(replacement.into_iter().map(Into::into).collect()),
             retained_context: None,
             retained_context_replay: None,
             guardian_history: None,
@@ -6445,6 +6523,7 @@ fn create_params(thread_id: ThreadId, history_mode: ThreadHistoryMode) -> Create
             cwd: Some(std::env::current_dir().expect("cwd")),
             model_provider: "test-provider".to_string(),
             memory_mode: ThreadMemoryMode::Enabled,
+            rollout_image_mode: RolloutImageMode::Inline,
         },
     }
 }

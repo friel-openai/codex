@@ -10,6 +10,7 @@ use crate::agent::types::AgentMetadata;
 use crate::agent::types::MessageDeliveryMode;
 use crate::agent_communication::AgentCommunicationContext;
 use crate::agent_communication::AgentCommunicationKind;
+use crate::agent_communication::SamplingPredecessor;
 use crate::context::ContextualUserFragment;
 use crate::context::InterAgentMessage;
 use crate::context::InterAgentMessageType;
@@ -151,6 +152,7 @@ impl LocalAgentControl {
                 message,
                 mode,
                 source_tool_call_id,
+                source_response_id,
             } => {
                 let registered_receiver = match self.get_agent_metadata(target) {
                     Some(receiver) => Some(receiver),
@@ -175,10 +177,7 @@ impl LocalAgentControl {
                             .unwrap_or_else(AgentPath::root),
                     );
                 }
-                let author = self
-                    .ensure_agent_known(caller)?
-                    .agent_path
-                    .unwrap_or_else(AgentPath::root);
+                let author = self.ensure_agent_known(caller)?.agent_path;
                 if mode == MessageDeliveryMode::TriggerTurn
                     && receiver.agent_path.as_ref().is_some_and(AgentPath::is_root)
                     && !supervisor_parent
@@ -192,17 +191,25 @@ impl LocalAgentControl {
                         "target agent is missing an agent_path".to_string(),
                     )
                 })?;
+                // The display fallback for an unknown author is not evidence of a parent dispatch.
+                let parent_dispatch = mode != MessageDeliveryMode::QueueOnly
+                    && receiver_path
+                        .rsplit_once('/')
+                        .is_some_and(|(parent, _)| author.as_deref() == Some(parent));
+                let author = author.unwrap_or_else(AgentPath::root);
                 let communication = message.into_communication(author, receiver_path, mode);
                 let delivered_parent_message = supervisor_parent.then(|| communication.clone());
                 if !communication.trigger_turn {
                     start_options.parent_turn_id = None;
                 }
+                // A queued report contributes a predecessor without waking the parent.
+                let parent_report = mode != MessageDeliveryMode::TriggerTurn
+                    && communication
+                        .author
+                        .rsplit_once('/')
+                        .is_some_and(|(parent, _)| parent == communication.recipient.as_str());
                 let kind = match mode {
-                    MessageDeliveryMode::WakeWorker
-                        if communication.author.as_str().rsplit_once('/').is_some_and(
-                            |(parent, _)| parent == communication.recipient.as_str(),
-                        ) =>
-                    {
+                    MessageDeliveryMode::WakeWorker if parent_report => {
                         AgentCommunicationKind::ParentMessage
                     }
                     MessageDeliveryMode::QueueOnly | MessageDeliveryMode::WakeWorker => {
@@ -214,6 +221,9 @@ impl LocalAgentControl {
                     kind,
                     sender_thread_id: caller,
                     source_tool_call_id,
+                    // The supervisor authenticates its direct parent before requesting a turn.
+                    predecessor: (supervisor_parent || parent_dispatch || parent_report)
+                        .then_some(SamplingPredecessor(source_response_id)),
                 };
                 let submission_id = if receiver_is_registered {
                     self.deliver_inter_agent_communication_to_agent(

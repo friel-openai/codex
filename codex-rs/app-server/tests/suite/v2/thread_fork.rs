@@ -2639,6 +2639,7 @@ async fn paginated_thread_fork_preserves_completed_items_and_updated_item_snapsh
             }],
         });
         let draft_agent_item = CoreTurnItem::AgentMessage(AgentMessageItem {
+            file_environment: None,
             moderation: None,
             questions: None,
             id: format!("agent-{index}"),
@@ -2650,6 +2651,7 @@ async fn paginated_thread_fork_preserves_completed_items_and_updated_item_snapsh
             memory_citation: None,
         });
         let final_agent_item = CoreTurnItem::AgentMessage(AgentMessageItem {
+            file_environment: None,
             moderation: None,
             questions: None,
             id: format!("agent-{index}"),
@@ -3217,6 +3219,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
             cwd: Some(codex_home.path().to_path_buf()),
             model_provider: "mock_provider".to_string(),
             memory_mode: ThreadMemoryMode::Enabled,
+            rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
         },
     };
     store.create_thread(create_params.clone()).await?;
@@ -3236,6 +3239,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
             }],
         });
         let agent_item = CoreTurnItem::AgentMessage(AgentMessageItem {
+            file_environment: None,
             moderation: None,
             questions: None,
             id: format!("agent-{index}"),

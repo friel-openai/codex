@@ -105,7 +105,8 @@ async fn local_daemon_accepts_exact_build_version() -> color_eyre::Result<()> {
             allow_embedded_fallback,
         };
         let expected_target = target.clone();
-        let mut state_db = None;
+        let state_path = config.sqlite_config().state_db_path();
+        assert!(!state_path.try_exists()?);
         let client = start_app_server(
             &mut target,
             Arg0DispatchPaths::default(),
@@ -115,14 +116,13 @@ async fn local_daemon_accepts_exact_build_version() -> color_eyre::Result<()> {
             /*strict_config*/ false,
             CloudConfigBundleLoader::default(),
             codex_feedback::CodexFeedback::new(),
-            /*log_db*/ None,
-            &mut state_db,
             Arc::new(EnvironmentManager::default_for_tests()),
             Default::default(),
+            &mut EmbeddedStorage::default(),
         )
         .await?;
         assert_eq!(target, expected_target);
-        assert!(state_db.is_none());
+        assert!(!state_path.try_exists()?);
         let AppServerClient::Remote(remote) = &client else {
             panic!("matching local daemon must remain a remote connection");
         };
@@ -229,7 +229,8 @@ async fn daemon_identity_mismatch_starts_embedded_server_and_state_db() -> color
             endpoint: server.endpoint.clone(),
             allow_embedded_fallback,
         };
-        let mut state_db = None;
+        let state_path = config.sqlite_config().state_db_path();
+        assert!(!state_path.try_exists()?);
         let client = start_app_server(
             &mut target,
             Arg0DispatchPaths::default(),
@@ -239,15 +240,14 @@ async fn daemon_identity_mismatch_starts_embedded_server_and_state_db() -> color
             /*strict_config*/ false,
             CloudConfigBundleLoader::default(),
             codex_feedback::CodexFeedback::new(),
-            /*log_db*/ None,
-            &mut state_db,
             Arc::new(EnvironmentManager::default_for_tests()),
             Default::default(),
+            &mut EmbeddedStorage::default(),
         )
         .await?;
         assert_eq!(target, AppServerTarget::Embedded);
         assert!(
-            state_db.is_some(),
+            state_path.is_file(),
             "embedded fallback must initialize SQLite"
         );
         assert!(matches!(client, AppServerClient::InProcess(_)));
@@ -306,7 +306,8 @@ async fn daemon_identity_is_rechecked_after_matching_feature_precheck() -> color
         policy.acquire(&destination).unwrap_err(),
         codex_http_client::NetworkPolicyDenied::Unavailable
     );
-    let mut state_db = None;
+    let state_path = config.sqlite_config().state_db_path();
+    assert!(!state_path.try_exists()?);
     let client = start_app_server(
         &mut target,
         Arg0DispatchPaths::default(),
@@ -316,14 +317,13 @@ async fn daemon_identity_is_rechecked_after_matching_feature_precheck() -> color
         /*strict_config*/ false,
         CloudConfigBundleLoader::default(),
         codex_feedback::CodexFeedback::new(),
-        /*log_db*/ None,
-        &mut state_db,
         Arc::new(EnvironmentManager::default_for_tests()),
         embedded_network_policy,
+        &mut EmbeddedStorage::default(),
     )
     .await?;
     assert_eq!(target, AppServerTarget::Embedded);
-    assert!(state_db.is_some());
+    assert!(state_path.is_file());
     assert!(matches!(client, AppServerClient::InProcess(_)));
     assert!(policy.acquire(&destination).is_ok());
     client.shutdown().await?;

@@ -423,7 +423,7 @@ impl Session {
         inherited: &TurnEnvironmentSnapshot,
     ) -> bool {
         let mut state = self.state.lock().await;
-        if state.shutting_down {
+        if self.shutting_down.is_cancelled() {
             return false;
         }
         let configuration = &mut state.session_configuration;
@@ -643,14 +643,15 @@ impl Session {
             return Ok(false);
         }
         let active = self.active_turn.lock().await;
-        let state = self.state.lock().await;
+        // Keep settings updates serialized with the final worker publication.
+        let _state = self.state.lock().await;
         if !active
             .as_ref()
             .and_then(|active| active.task.as_ref())
             .is_some_and(|task| {
                 Arc::ptr_eq(&task.turn_context, turn) && !task.cancellation_token.is_cancelled()
             })
-            || state.shutting_down
+            || self.shutting_down.is_cancelled()
             || cancelled.is_cancelled()
         {
             return Ok(false);
@@ -995,7 +996,7 @@ impl Session {
         source: ConfigUpdateSource,
     ) -> CodexResult<()> {
         let mut state = self.state.lock().await;
-        if state.shutting_down {
+        if self.shutting_down.is_cancelled() {
             return Err(CodexErr::InvalidRequest(
                 "environment configuration cannot change while the session is shutting down"
                     .to_string(),

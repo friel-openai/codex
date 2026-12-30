@@ -902,7 +902,7 @@ impl Session {
     }
 
     pub(crate) async fn is_shutting_down(&self) -> bool {
-        self.state.lock().await.shutting_down
+        self.shutting_down.is_cancelled()
     }
 
     /// Returns the identity shared by the root thread and all descendant threads.

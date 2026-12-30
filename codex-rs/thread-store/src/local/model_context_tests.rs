@@ -113,6 +113,7 @@ async fn legacy_reference_resume_seeds_model_ids_from_inherited_records() {
                 cwd: Some(home.path().to_path_buf()),
                 model_provider: "test-provider".to_string(),
                 memory_mode: codex_protocol::protocol::ThreadMemoryMode::Enabled,
+                rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
             },
         })
         .await
@@ -353,11 +354,12 @@ async fn active_scan_limit_yields_to_unmarked_paginated_compatibility_reader() {
             .is_none()
     );
     let mut expected = scan_model_context_from_lineage(
+        home.path(),
         store
             .resolve_rollout_lineage(thread_id)
             .await
             .expect("resolve complete lineage"),
-        session_meta.clone(),
+        &session_meta,
     )
     .await
     .expect("scan complete compatibility lineage");
@@ -471,6 +473,7 @@ async fn assert_certified_active_checkpoint_skips_predecessor(compressed: bool) 
                     cwd: Some(home.path().to_path_buf()),
                     model_provider: "test-provider".to_string(),
                     memory_mode: codex_protocol::protocol::ThreadMemoryMode::Enabled,
+                    rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
                 },
             })
             .await
@@ -1397,11 +1400,12 @@ async fn unmarked_active_compaction_uses_compatibility_lineage() {
         .await
         .expect("read active metadata");
     let mut expected = scan_model_context_from_lineage(
+        home.path(),
         store
             .resolve_rollout_lineage(thread_id)
             .await
             .expect("resolve complete lineage"),
-        session_meta.clone(),
+        &session_meta,
     )
     .await
     .expect("scan complete lineage");
@@ -1474,6 +1478,74 @@ async fn stale_projection_does_not_block_certified_active_checkpoint() {
             .expect("scan certified active checkpoint")
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn compacted_fork_hydrates_only_retained_items_under_each_source_owner()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home = TempDir::new()?;
+    let root_uuid = Uuid::from_u128(/*v*/ 3011);
+    let child_uuid = Uuid::from_u128(/*v*/ 3012);
+    let root_id = ThreadId::from_string(&root_uuid.to_string())?;
+    let child_id = ThreadId::from_string(&child_uuid.to_string())?;
+    let root_image = image_message("inherited", "data:image/png;base64,YQ==");
+    let child_image = image_message("local", "data:image/png;base64,Yg==");
+    let superseded = user_message("before compaction");
+    let checkpoint = modern_compacted("unmarked");
+    let root = write_ordinaled_paginated_rollout(
+        home.path(),
+        "2025-01-03T13-02-06",
+        root_uuid,
+        [
+            superseded.clone(),
+            checkpoint.clone(),
+            store_image(home.path(), root_id, &root_image).await,
+            user_message("after the inherited cutoff"),
+        ],
+    );
+    let child = write_ordinaled_paginated_rollout(
+        home.path(),
+        "2025-01-03T13-02-07",
+        child_uuid,
+        [store_image(home.path(), child_id, &child_image).await],
+    );
+    set_history_base(
+        &child,
+        history_position(&root, root_id, /*end_ordinal_exclusive*/ 4),
+    );
+    let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
+    let meta = codex_rollout::read_session_meta_line(&child).await?;
+    let lineage = store.resolve_rollout_lineage(child_id).await?;
+    let replay = scan_model_context_with_source_validation(home.path(), lineage, &meta).await?;
+    let retained = vec![checkpoint, root_image, child_image];
+    assert_eq!(
+        serde_json::to_value(&replay)?,
+        serde_json::to_value(&retained)?
+    );
+
+    let reservation = store.reserve_rollout_writers(&[root_id, child_id]).await?;
+    let prepared = store
+        .try_prepare_clean_fork_lineage_reserved(
+            child_id,
+            Some(child_id),
+            &reservation,
+            &ForkBoundary::Latest,
+            /*include_full_history*/ true,
+        )
+        .await?
+        .expect("clean mixed-owner fork");
+    let mut expected = vec![RolloutItem::SessionMeta(Box::new(meta))];
+    expected.extend(retained);
+    assert_eq!(
+        serde_json::to_value(prepared.model_context)?,
+        serde_json::to_value(&expected)?
+    );
+    expected.insert(1, superseded);
+    assert_eq!(
+        serde_json::to_value(prepared.full_history.expect("full history"))?,
+        serde_json::to_value(expected)?
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -2177,6 +2249,7 @@ async fn inherited_resume_reloads_predecessor_replaced_after_load() {
                 cwd: Some(home.path().to_path_buf()),
                 model_provider: "test-provider".to_string(),
                 memory_mode: codex_protocol::protocol::ThreadMemoryMode::Enabled,
+                rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
             },
         })
         .await
@@ -2217,6 +2290,7 @@ async fn inherited_resume_preserves_explicit_history_overrides() {
                     cwd: Some(home.path().to_path_buf()),
                     model_provider: "test-provider".to_string(),
                     memory_mode: codex_protocol::protocol::ThreadMemoryMode::Enabled,
+                    rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
                 },
             })
             .await

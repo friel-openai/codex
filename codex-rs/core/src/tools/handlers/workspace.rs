@@ -738,6 +738,7 @@ mod tests {
                     cwd: Some(fixture.primary.as_path().to_path_buf()),
                     model_provider: config.model_provider_id.clone(),
                     memory_mode: ThreadMemoryMode::Disabled,
+                    rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
                 },
             },
         )

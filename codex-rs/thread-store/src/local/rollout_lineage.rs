@@ -991,7 +991,7 @@ impl LocalThreadStore {
                 });
             }
             if !model_context_complete {
-                let mut count = 0;
+                let before = model_context_scan.retained_item_count();
                 for line in lines.into_iter().rev() {
                     if let Some(ordinal) = line.ordinal
                         && (ordinal < segment.start_ordinal
@@ -1010,7 +1010,6 @@ impl LocalThreadStore {
                     {
                         continue;
                     }
-                    count += 1;
                     if matches!(
                         model_context_scan.push(item),
                         ModelContextScanProgress::Complete
@@ -1019,7 +1018,10 @@ impl LocalThreadStore {
                         break;
                     }
                 }
-                context_segments.push((materialized_path.clone(), count));
+                context_segments.push((
+                    materialized_path.clone(),
+                    model_context_scan.retained_item_count() - before,
+                ));
             }
 
             if segment.end_ordinal_exclusive.is_none() {
@@ -1047,18 +1049,13 @@ impl LocalThreadStore {
             )
         })?;
         let mut model_context = model_context_scan.finish();
-        let mut remaining = model_context.as_mut_slice();
-        for (path, count) in context_segments.into_iter().rev() {
-            let (batch, rest) = remaining.split_at_mut(count);
-            super::rollout_image_hydration::hydrate_history_images(
-                self.config.codex_home.as_path(),
-                &path,
-                batch,
-                &lineage.reads,
-            )
-            .await?;
-            remaining = rest;
-        }
+        super::model_context::hydrate_context_segments(
+            self.config.codex_home.as_path(),
+            &mut model_context,
+            context_segments,
+            &lineage.reads,
+        )
+        .await?;
         model_context.insert(
             0,
             RolloutItem::SessionMeta(Box::new(canonical_session_meta.clone())),

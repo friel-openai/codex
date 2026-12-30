@@ -15,6 +15,7 @@ async fn sqlite_only_native_mail_blocks_evicted_ownership_transfer() -> anyhow::
                 message: AgentMessage::Plaintext("original owner only".into()),
                 mode: MessageDeliveryMode::QueueOnly,
                 source_tool_call_id: Some("before-restart".into()),
+                source_response_id: None,
             },
             start_options: Default::default(),
         })

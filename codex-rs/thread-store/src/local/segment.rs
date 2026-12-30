@@ -852,6 +852,7 @@ async fn append_checkpoint_atomically_reserved(
         &config,
         RolloutRecorderParams::Resume {
             path: staged_path.clone(),
+            image_mode: recorder.image_mode(),
             checkpoint,
         },
         Arc::clone(&writer_lock),
@@ -1324,6 +1325,10 @@ async fn freeze_thread_segment_reserved_with_publication(
             staged_path.clone(),
             history_base,
             initial_rollout_ordinal,
+            live_entry
+                .as_ref()
+                .map(|(recorder, _, _)| recorder.image_mode())
+                .unwrap_or_default(),
             Arc::clone(&writer_lock),
         )
         .await
@@ -1559,6 +1564,7 @@ async fn freeze_thread_segment_reserved_with_publication(
                 .unwrap_or_default(),
             dynamic_tools: source_meta.meta.dynamic_tools.clone().unwrap_or_default(),
             initial_rollout_ordinal,
+            image_mode: codex_rollout::RolloutImageMode::Inline,
         },
         Arc::clone(&writer_lock),
     )
@@ -2654,7 +2660,16 @@ fn canonical_snapshot_lines(
             {
                 meta.meta.segment_id = segment_id;
             }
-            let value = serde_json::to_value(line).map_err(|err| ThreadStoreError::Internal {
+            // A raw reference in a payload is untrusted on read. Keep the disk envelope
+            // in both the snapshot ID and the installed segment so it can be hydrated.
+            let items = std::slice::from_mut(&mut line.item);
+            let value = if codex_rollout::rollout_image_references(items).is_empty() {
+                serde_json::to_value(line)
+            } else {
+                codex_rollout::encode_rollout_line(&line)
+                    .and_then(|encoded| serde_json::from_str(&encoded))
+            }
+            .map_err(|err| ThreadStoreError::Internal {
                 message: format!("failed to serialize rollout snapshot: {err}"),
             })?;
             serde_json::to_vec(&canonicalize_json(&value)).map_err(|err| {
@@ -2769,6 +2784,7 @@ async fn create_paginated_continuation_recorder(
     path: PathBuf,
     history_base: HistoryPosition,
     initial_rollout_ordinal: u64,
+    image_mode: codex_rollout::RolloutImageMode,
     writer_lock: Arc<codex_rollout::WriterLockGuard>,
 ) -> ThreadStoreResult<RolloutRecorder> {
     let mut continuation_meta = source_meta.clone();
@@ -2782,6 +2798,7 @@ async fn create_paginated_continuation_recorder(
             base_instructions: source_meta.base_instructions.clone().unwrap_or_default(),
             dynamic_tools: source_meta.dynamic_tools.clone().unwrap_or_default(),
             initial_rollout_ordinal,
+            image_mode,
         },
         writer_lock,
     )

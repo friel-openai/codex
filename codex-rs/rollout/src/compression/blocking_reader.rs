@@ -14,7 +14,7 @@ use super::BlockingLineReader;
 use super::ReadFailureSource;
 use super::ReadMetrics;
 use super::RolloutLineReaderInner;
-use super::open_line_reader;
+use super::open_bounded_rollout_line_reader;
 use super::open_rollout_line_reader;
 use super::open_rollout_line_reader_exact;
 
@@ -77,7 +77,7 @@ where
     T: Send + 'static,
     F: FnOnce(&mut dyn Iterator<Item = io::Result<String>>) -> io::Result<T> + Send + 'static,
 {
-    read_lines(open_line_reader(path, Some(max_bytes)).await?, read).await
+    read_lines(open_bounded_rollout_line_reader(path, max_bytes).await?, read).await
 }
 
 async fn read_lines<T, F>(reader: super::RolloutLineReader, read: F) -> io::Result<T>

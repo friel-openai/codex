@@ -1473,25 +1473,19 @@ impl ThreadEnvironments {
                 }),
             );
         }
-        let discovery = Self::new(
+        let discovery = Self::from_selections(
             environment_manager,
             local_shell,
             thread_defaults,
             ShellSnapshot::disabled(),
+            &remote_selections,
             TurnEnvironmentSnapshot::default(),
             /*non_blocking_snapshots*/ true,
             /*executor_discovery*/ None,
         );
-        discovery.update_selections(&remote_selections);
         let deadline = Instant::now() + REMOTE_AGENTS_MD_DISCOVERY_BUDGET;
         // A completed failure no longer carries its registration after readiness is refreshed.
-        let snapshot = {
-            let state = discovery
-                .state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            Self::snapshot_state(&state)
-        };
+        let snapshot = discovery.configured_snapshot_now();
         let original_registrations = snapshot
             .starting()
             .filter_map(|starting| {
@@ -1618,7 +1612,7 @@ impl ThreadEnvironments {
             .collect();
         let mut delegated_ids = HashSet::new();
         let mut seen = HashSet::with_capacity(selections.len());
-        let build = |requested: &TurnEnvironmentSelection| {
+        let mut build = |requested: &TurnEnvironmentSelection| {
             let id = &requested.environment_id;
             let captured_binding = captured.remove(id).and_then(|env| {
                 let executor = match &env {
@@ -1671,11 +1665,23 @@ impl ThreadEnvironments {
                 )
             })
         };
-        let environments = selections
-            .iter()
-            .filter(|env| seen.insert(&env.environment_id))
-            .filter_map(build)
-            .collect();
+        let mut environments = Vec::with_capacity(selections.len());
+        let mut startup_rejections = Vec::new();
+        for selection in selections {
+            if !seen.insert(&selection.environment_id) {
+                continue;
+            }
+            // A deferred worker has no attachment until verification. Preserve its
+            // position even when the registry has not seen the worker yet.
+            if selection.config == EnvironmentConfigState::StartupUnavailable {
+                startup_rejections.push((
+                    environments.len() + startup_rejections.len(),
+                    selection.clone(),
+                ));
+            } else if let Some(environment) = build(selection) {
+                environments.push(environment);
+            }
+        }
         Self {
             environment_manager,
             delegated_ids,
@@ -1694,7 +1700,7 @@ impl ThreadEnvironments {
                 thread_defaults,
                 environments,
                 connection_events: None,
-                startup_rejections: Vec::new(),
+                startup_rejections,
                 default_secondary_admissions: None,
             }),
         }
@@ -2045,7 +2051,7 @@ impl ThreadEnvironments {
         if let Some(admissions) = &state.default_secondary_admissions {
             for admission in &admissions.secondaries {
                 if let Some(attempt) = &admission.initial_recovery
-                    && !matches_initial_rejection(&state, &admission.selection, &attempt.original)
+                    && !matches_initial_rejection(state, &admission.selection, &attempt.original)
                 {
                     attempt.revoke();
                 }

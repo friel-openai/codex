@@ -191,7 +191,9 @@ fn active_delivery_preserves_running_task(kind: TaskKind, steerable: bool) -> an
             .0;
         assert_eq!(pending.len(), usize::from(steerable));
         if steerable {
-            let crate::session::TurnInput::FunctionCallOutput(output) = &pending[0].input else {
+            let crate::session::TurnInput::FunctionCallOutput { item: output, .. } =
+                &pending[0].input
+            else {
                 panic!("steering must retain tool-output provenance");
             };
             assert!(
@@ -600,7 +602,7 @@ impl SessionTask for WaitingTask {
         "session_task.independent_message_test"
     }
     async fn run(
-        self: Arc<Self>,
+        self,
         _session: Arc<Session>,
         _ctx: Arc<TurnContext>,
         _input: Vec<crate::session::TurnInput>,

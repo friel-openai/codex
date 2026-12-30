@@ -593,24 +593,25 @@ fn inspection_errors_do_not_register_removable_mount_targets() {
     let target = root.join(".git");
     let writable = [root.clone()];
     let mut args = BwrapArgs {
+        registry: None,
         args: Vec::new(),
         mounts: Vec::new(),
         proc_self_fd_access: ProcAccess::Inherited,
         preserved_files: Vec::new(),
         synthetic_mount_targets: Vec::new(),
     };
-    let mut masked = HashSet::new();
+    let mut sources = MountSources::default();
     assert!(
         append_read_only_subpath_args(
             &mut args,
+            &mut sources,
             &target,
             &writable,
             &BTreeSet::new(),
-            &mut masked,
         )
         .is_err()
     );
-    assert!(append_unreadable_root_args(&mut args, &target, &writable, &mut masked).is_err());
+    assert!(mask_denial(&mut sources, &mut args, &target, &writable).is_err());
     assert_eq!(
         find_first_non_existent_component(&target)
             .unwrap_err()

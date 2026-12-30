@@ -124,6 +124,7 @@ fn agent_line(message: &str, ordinal: u64) -> RolloutLine {
         ordinal: Some(ordinal),
         item: RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
             moderation: None,
+            file_environment: None,
             message: message.to_string(),
             phase: None,
             memory_citation: None,

@@ -1293,6 +1293,7 @@ impl SubagentHistoryFixture {
                     cwd: Some(codex_home.path().to_path_buf()),
                     model_provider: "mock_provider".to_string(),
                     memory_mode: ThreadMemoryMode::Enabled,
+                    rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
                 },
             })
             .await?;

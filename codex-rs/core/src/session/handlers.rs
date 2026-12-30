@@ -478,8 +478,6 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
     sess.close_persistence_repair().await;
     let startup_prewarm = {
         let mut state = sess.state.lock().await;
-        // Stop admission and take the current warmup together so resume cannot replace it.
-        state.shutting_down = true;
         // Unload must stop optional executor discovery even if session handles outlive shutdown.
         for default in &state.session_configuration.default_secondary_environments {
             if let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default {

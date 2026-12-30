@@ -755,7 +755,7 @@ async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
         result,
         Err(UnifiedExecError::TerminalOwnerChanged)
     ));
-    manager.release_process_id(process_id).await;
+    manager.release_process(process_id, &terminal.process).await;
 }
 
 #[test_case::test_case(RpcStep::Stall; "withheld_reply")]
@@ -827,7 +827,9 @@ async fn lost_stdin_reply_preserves_the_original_terminal_for_an_empty_poll(
         Err(tokio::sync::mpsc::error::TryRecvError::Empty)
     ));
     terminal.process.terminate();
-    manager.release_process_id(terminal.process_id).await;
+    manager
+        .release_process(terminal.process_id, &terminal.process)
+        .await;
 }
 
 #[tokio::test(start_paused = true)]

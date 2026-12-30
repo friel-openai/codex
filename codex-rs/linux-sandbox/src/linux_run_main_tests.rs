@@ -432,7 +432,8 @@ fn synthetic_mount_target_io_errors_leave_the_file_in_place() {
             libc::SYS_unlink,
         ],
     ] {
-        let target = crate::bwrap::SyntheticMountTarget::missing(&path);
+        let parent = fs::File::open(dir.path()).unwrap();
+        let leaf = fs::File::open(&path).unwrap();
         let err = std::thread::spawn(move || {
             let program: BpfProgram = SeccompFilter::new(
                 syscalls.into_iter().map(|nr| (nr, vec![])).collect(),
@@ -444,7 +445,7 @@ fn synthetic_mount_target_io_errors_leave_the_file_in_place() {
             .try_into()
             .unwrap();
             seccompiler::apply_filter(&program).unwrap();
-            remove_synthetic_mount_target(&target).unwrap_err()
+            remove_synthetic_mount_target(&parent, &leaf, b".git").unwrap_err()
         })
         .join()
         .unwrap();
@@ -481,14 +482,19 @@ fn cleanup_synthetic_mount_targets_preserves_child_exit_status() {
     let dir = tempfile::tempdir().unwrap();
     let healthy = dir.path().join("healthy");
     let changed = dir.path().join("sandbox");
-    let registrations = register_synthetic_mount_targets(&[
+    let mut registrations = register_synthetic_mount_targets(&[
         crate::bwrap::SyntheticMountTarget::missing(&healthy),
-        crate::bwrap::SyntheticMountTarget::missing(&changed.join(".git")),
+        crate::bwrap::SyntheticMountTarget::missing(&changed),
     ])
     .unwrap();
-    fs::write(&healthy, "").unwrap();
-    // A non-directory ancestor makes inspection fail even for privileged tests.
-    fs::write(&changed, "keep").unwrap();
+    // Cleanup uses the pinned parent, so replacing an ancestor path no
+    // longer triggers ENOTDIR. Inject a non-directory descriptor instead.
+    let target = registrations
+        .iter_mut()
+        .filter_map(|registration| registration.owned.as_mut())
+        .find(|target| target.name == b"sandbox")
+        .unwrap();
+    target.parent = Arc::new(File::open(&changed).unwrap());
     let mask = ForwardedSignalMask::block();
     let pid = fork_supervised_child();
     if pid == 0 {
@@ -496,7 +502,7 @@ fn cleanup_synthetic_mount_targets_preserves_child_exit_status() {
     }
     supervise_child(pid, &mask, || {
         cleanup_synthetic_mount_targets(&registrations);
-        assert_eq!(fs::read_to_string(changed).unwrap(), "keep");
+        assert!(changed.is_file());
         assert!(!healthy.exists());
         dir.close().unwrap();
     });

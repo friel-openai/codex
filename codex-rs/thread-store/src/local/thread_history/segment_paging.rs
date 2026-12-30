@@ -14,6 +14,8 @@ use super::super::rollout_lineage::RolloutLineage;
 use super::super::rollout_lineage::RolloutLineageSegment;
 use super::super::rollout_lineage::WalkStep;
 use super::TurnReadOptions;
+use super::images::ImageHydration;
+use super::images::hydrate_stored_items;
 use super::projection_certificate::certified_item_lower_bound;
 use super::read::CursorScope;
 use super::read::HistoryCursor;
@@ -189,7 +191,7 @@ pub(super) async fn certified_full_turn_items(
         return Ok(None);
     }
     let lineage = certified_root_lineage(&walk, params.thread_id);
-    let mut items = HashMap::with_capacity(turn_ids.len());
+    let mut items = HashMap::<_, Vec<_>>::with_capacity(turn_ids.len());
     for turn_id in turn_ids {
         if params.page_size == 0 {
             return Ok(None);
@@ -212,6 +214,13 @@ pub(super) async fn certified_full_turn_items(
         return Ok(None);
     }
     transaction.commit().await.map_err(thread_history_error)?;
+    hydrate_stored_items(
+        store,
+        &lineage,
+        items.values_mut().flatten(),
+        ImageHydration::Eager,
+    )
+    .await?;
     Ok(Some(items))
 }
 
@@ -275,19 +284,26 @@ pub(super) async fn page_certified_item_rows(
             else {
                 return Ok(None);
             };
+            if proof
+                .source_for_ordinal(row.item.updated_at_ordinal)
+                .map(|(id, _)| id)
+                != Some(owner)
+            {
+                return Ok(None);
+            }
             if owner != params.thread_id {
                 let item = &row.item;
-                let Ok(item_json) = std::str::from_utf8(&item.item_json) else {
-                    return Ok(None);
-                };
                 let Ok(updated_at_ordinal) = i64::try_from(item.updated_at_ordinal) else {
                     return Ok(None);
                 };
+                // Compare the stored bytes, not a reserialization of the decoded page.
                 let matches_source: i64 = sqlx::query_scalar(
                     "SELECT EXISTS(SELECT 1 FROM thread_items WHERE thread_id = ? \
                      AND turn_id = ? AND item_id = ? AND rollout_ordinal = ? \
                      AND updated_at_ordinal = ? AND created_at_ms = ? \
-                     AND started_at_ms IS ? AND completed_at_ms IS ? AND item_json = ?)",
+                     AND started_at_ms IS ? AND completed_at_ms IS ? AND item_json = (\
+                         SELECT item_json FROM thread_items WHERE thread_id = ? \
+                         AND turn_id = ? AND item_id = ?))",
                 )
                 .bind(source_id.to_string())
                 .bind(&item.turn_id)
@@ -297,7 +313,9 @@ pub(super) async fn page_certified_item_rows(
                 .bind(item.created_at_ms)
                 .bind(item.started_at_ms)
                 .bind(item.completed_at_ms)
-                .bind(item_json)
+                .bind(walk.root_rollout_id().to_string())
+                .bind(&item.turn_id)
+                .bind(&item.item_id)
                 .fetch_one(&mut *transaction)
                 .await
                 .map_err(thread_history_error)?;
@@ -410,6 +428,7 @@ pub(super) async fn page_lazy_turn_rows(
         CursorScope::Turns,
         rows,
         page_size,
+        Ok,
     )?;
     page.items_revision = items_revision;
     Ok(LazyPage::Page(page, walk.into_lineage()))
@@ -513,6 +532,7 @@ pub(super) async fn page_lazy_item_rows(
             CursorScope::ItemsByCreatedAtOrdinal,
             rows,
             params.page_size,
+            Ok,
         )?,
         walk.into_lineage(),
     ))
@@ -946,6 +966,9 @@ LEFT JOIN thread_items AS final_agent
             } else {
                 Vec::new()
             };
+            for item in &summary_items {
+                validate_update_owner(lineage, segment, item.updated_at_ordinal)?;
+            }
             let mut turn = stored_turn_row(row)?;
             turn.summary_items = summary_items
                 .into_iter()
@@ -1278,6 +1301,7 @@ pub(super) async fn page_item_rows_with_connection(
                 .map_err(thread_history_error)?
             {
                 let row = stored_thread_item_row(row)?;
+                validate_update_owner(lineage, segment, row.item.updated_at_ordinal)?;
                 // Fork filters hide items as well as their eligibility as pagination anchors.
                 if segment.allows_stored_item(&row.item)? {
                     anchor = Some(row.position.rollout_ordinal);
@@ -1357,7 +1381,15 @@ FROM thread_items"#,
             },
             ordinal_column,
         );
-        append_visible_items(connection, &mut query, segment, params.page_size, &mut rows).await?;
+        append_visible_items(
+            connection,
+            &mut query,
+            lineage,
+            segment,
+            params.page_size,
+            &mut rows,
+        )
+        .await?;
     }
     finish_page(
         params.thread_id,
@@ -1420,7 +1452,15 @@ WHERE thread_id =
             },
             ordinal_column,
         );
-        append_visible_items(connection, &mut query, segment, params.page_size, &mut rows).await?;
+        append_visible_items(
+            connection,
+            &mut query,
+            lineage,
+            segment,
+            params.page_size,
+            &mut rows,
+        )
+        .await?;
     }
     finish_page(
         params.thread_id,
@@ -1432,11 +1472,31 @@ WHERE thread_id =
     )
 }
 
+/// A projected payload may have changed after its creation segment rotated.
+/// An ordinal past a fork cutoff, however, could select another owner's images.
+pub(super) fn validate_update_owner(
+    lineage: &RolloutLineage,
+    source: &RolloutLineageSegment,
+    updated_at_ordinal: u64,
+) -> ThreadStoreResult<()> {
+    if source.contains_ordinal(updated_at_ordinal)
+        || lineage
+            .segment_index_for_ordinal(updated_at_ordinal)
+            .is_some_and(|index| lineage.segments()[index].thread_id() == source.thread_id())
+    {
+        return Ok(());
+    }
+    Err(ThreadStoreError::Conflict {
+        message: "projected item update is outside its owner's selected history".to_string(),
+    })
+}
+
 /// Fork filters can hide rows before the next visible item. Stream those rows
 /// rather than fetching the entire segment for a single page.
 async fn append_visible_items(
     connection: &mut sqlx::SqliteConnection,
     query: &mut QueryBuilder<Sqlite>,
+    lineage: &RolloutLineage,
     segment: &RolloutLineageSegment,
     page_size: usize,
     rows: &mut Vec<SqliteRow>,
@@ -1450,6 +1510,12 @@ async fn append_visible_items(
                 continue;
             }
         }
+        let updated_at_ordinal = row.try_get::<i64, _>("updated_at_ordinal")?;
+        validate_update_owner(
+            lineage,
+            segment,
+            u64::try_from(updated_at_ordinal).map_err(thread_history_error)?,
+        )?;
         rows.push(row);
         if rows.len() > page_size {
             break;

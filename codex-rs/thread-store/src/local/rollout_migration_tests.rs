@@ -1837,7 +1837,7 @@ async fn sequential_fork_migrations_preserve_shared_legacy_and_native_ancestors(
                     (
                         turn.turn_id.clone(),
                         item.item_id,
-                        serde_json::from_slice(&item.item_json).expect("projected item JSON"),
+                        serde_json::to_value(item.payload).expect("projected item JSON"),
                     )
                 })
             })
@@ -3944,6 +3944,7 @@ async fn metadata_only_fork_read_defers_inherited_reference_until_history_read()
                 cwd: Some(home.path().to_path_buf()),
                 model_provider: "test-provider".to_string(),
                 memory_mode: codex_protocol::protocol::ThreadMemoryMode::Enabled,
+                rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
             },
         })
         .await
@@ -4182,7 +4183,7 @@ async fn migration_rewrites_a_legacy_reference_after_a_native_history_base() {
     assert_eq!(oldest_item.started_at_ms, native_oldest.started_at_ms);
     assert_eq!(oldest_item.completed_at_ms, native_oldest.completed_at_ms);
     let oldest_item: serde_json::Value =
-        serde_json::from_slice(&oldest_item.item_json).expect("decode projected native ancestor");
+        serde_json::to_value(&oldest_item.payload).expect("serialize projected native ancestor");
     assert_eq!(oldest_item["content"][0]["text"], "mixed native oldest");
     assert_eq!(
         [
@@ -4447,8 +4448,8 @@ async fn migration_preserves_paginated_history_base_desktop_view_without_copying
     let after = list_active_summary_turns(&store, child_id).await;
     assert_eq!(after.turns.len(), 1);
     assert_eq!(after.turns[0].items.len(), 1);
-    let item: serde_json::Value = serde_json::from_slice(&after.turns[0].items[0].item_json)
-        .expect("parse post-migration Desktop item");
+    let item = serde_json::to_value(&after.turns[0].items[0].payload)
+        .expect("serialize post-migration Desktop item");
     assert_eq!(item["content"][0]["text"], "child marker");
     assert_eq!(
         fs::read(parent_path.as_path()).expect("reread parent target"),
@@ -5423,7 +5424,13 @@ async fn assert_context_dependent_migration_projection(
         all_migrated_items.extend(
             page.items
                 .into_iter()
-                .map(|item| (item.turn_id, item.item_id, item.item_json)),
+                .map(|item| {
+                    (
+                        item.turn_id,
+                        item.item_id,
+                        serde_json::to_vec(&item.payload).expect("serialize migrated item"),
+                    )
+                }),
         );
         let Some(next_cursor) = page.next_cursor else {
             break;
@@ -7826,8 +7833,7 @@ async fn migration_retains_filtered_paginated_immutable_reference() {
             .map(|item| {
                 (
                     item.turn_id,
-                    serde_json::from_slice::<serde_json::Value>(&item.item_json)
-                        .expect("projected item"),
+                    serde_json::to_value(item.payload).expect("projected item"),
                 )
             })
             .collect::<Vec<_>>();

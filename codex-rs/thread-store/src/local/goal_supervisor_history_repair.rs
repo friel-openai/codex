@@ -318,7 +318,8 @@ pub(super) fn rewrite_rollout_jsonl_same_length(
             ));
         }
 
-        let encoded = serde_json::to_vec(line).map_err(repair_error)?;
+        let encoded =
+            codex_rollout::encode_rollout_line_bytes(&mut line.clone()).map_err(repair_error)?;
         let content_len = parsed.raw_line.len() - usize::from(parsed.newline_terminated);
         if encoded.len() > content_len {
             return Err(repair_error(format!(

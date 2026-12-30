@@ -9,7 +9,6 @@ use crate::session::SessionSettingsUpdate;
 use crate::session::Submission;
 use crate::session::handlers::submission_loop;
 use crate::session::session::SessionSettingsCommit;
-use crate::session::session::SessionSettingsUpdate;
 use crate::session::step_context::StepContext;
 use crate::session::step_settings::StepSettings;
 use crate::session::tests::HeldStepTask;
@@ -1649,8 +1648,7 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
                 )
                 .await,
             step,
-            session.get_prompt_base_instructions().await,
-            session.current_window_uses_incremental_tools(step).await,
+            session.top_level_instructions(step).await,
         );
         let metadata = session
             .responses_metadata(

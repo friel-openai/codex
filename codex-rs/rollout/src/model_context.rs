@@ -92,6 +92,12 @@ impl ModelContextScan {
         progress
     }
 
+    /// Only retained items occupy positions in the replay. Readers use the difference across
+    /// each physical segment to restore images under that segment's owner.
+    pub fn retained_item_count(&self) -> usize {
+        self.items_newest_first.len()
+    }
+
     /// Reports whether the completed cutoff is a certified active-segment checkpoint.
     pub fn completed_at_segment_checkpoint(&self) -> bool {
         self.saw_segment_checkpoint && !self.must_scan_to_start

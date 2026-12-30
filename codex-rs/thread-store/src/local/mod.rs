@@ -1767,7 +1767,7 @@ impl LocalThreadStore {
     pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
         self.await_automatic_rollout_migration_for_history_page(params.thread_id)
             .await?;
-        thread_history::list_turns(self, params, thread_history::TurnReadOptions::default()).await
+        thread_history::list_turns(self, params).await
     }
 
     /// Reads each completed turn's source position in the same snapshot as its summary.
@@ -1777,26 +1777,11 @@ impl LocalThreadStore {
         turn_id: Option<&str>,
         images: ImageHydration,
     ) -> ThreadStoreResult<TurnPage> {
-        self.await_automatic_rollout_migration(params.thread_id)
-            .await?;
-        let options = thread_history::TurnReadOptions {
-            include_sources: true,
-            turn_id,
-            images,
-        };
-        thread_history::list_turns(self, params, options).await
-    }
-
-    /// Reads each completed turn's source position in the same snapshot as its summary.
-    pub async fn list_turns_with_sources(
-        &self,
-        params: ListTurnsParams,
-        turn_id: Option<&str>,
-    ) -> ThreadStoreResult<TurnPage> {
         self.await_automatic_rollout_migration_for_history_page(params.thread_id)
             .await?;
         let options = thread_history::TurnReadOptions {
             include_sources: self.turn_metadata_enabled().await,
+            images,
             turn_id,
         };
         let page = thread_history::list_turns_with_options(self, params, options).await?;
@@ -1863,7 +1848,7 @@ impl LocalThreadStore {
         params: ListItemsParams,
         images: ImageHydration,
     ) -> ThreadStoreResult<ItemPage> {
-        self.await_automatic_rollout_migration(params.thread_id)
+        self.await_automatic_rollout_migration_for_history_page(params.thread_id)
             .await?;
         thread_history::list_items(self, params, images).await
     }

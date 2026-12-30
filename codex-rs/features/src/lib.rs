@@ -2091,6 +2091,7 @@ pub const FEATURES: &[FeatureSpec] = &[
     },
     FeatureSpec {
         id: Feature::AgentPromptInjection,
+        audience: Audience::General,
         key: "agent_prompt_injection",
         stage: Stage::Stable,
         default_enabled: true,
@@ -2825,6 +2826,7 @@ pub const FEATURES: &[FeatureSpec] = &[
     },
     FeatureSpec {
         id: Feature::GoalSupervisor,
+        audience: Audience::General,
         key: "goal_supervisor",
         stage: Stage::Stable,
         default_enabled: true,
@@ -3102,6 +3104,7 @@ pub const FEATURES: &[FeatureSpec] = &[
     },
     FeatureSpec {
         id: Feature::WorkspaceCwdTool,
+        audience: Audience::General,
         key: "workspace_cwd_tool",
         stage: Stage::Stable,
         default_enabled: true,
