@@ -583,6 +583,8 @@ pub(in crate::local) struct UncertifiedItemScan {
     /// The scan is restricted to a non-attached child's own ordinal range.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) subagent: bool,
+    #[serde(skip)]
+    subagent_root: Option<SubagentRootMetadata>,
     #[serde(default)]
     reference_backed: bool,
     root: RolloutLineageSegment,
@@ -602,9 +604,18 @@ pub(in crate::local) struct UncertifiedItemScan {
 pub(super) struct DiscoveredLineage {
     attached: bool,
     pub(super) subagent: bool,
+    subagent_root: Option<SubagentRootMetadata>,
     reference_backed: bool,
     pub(super) lineage: RolloutLineage,
     pub(super) identities: Vec<FileIdentity>,
+}
+
+/// The selected child's boundary and fork metadata used to validate a cached scan.
+#[derive(Clone)]
+struct SubagentRootMetadata {
+    start_ordinal: u64,
+    parent: Option<ThreadId>,
+    history_base: Option<HistoryPosition>,
 }
 
 /// The exact plain root prefix consumed by a source-backed page.
@@ -724,7 +735,11 @@ pub(super) async fn scan_for_projection_swap(
             let Some(scan) = cached.as_ref() else {
                 continue;
             };
-            if scan.attached || scan.reference_backed || scan.root.rollout_id() != root_rollout_id {
+            if scan.attached
+                || scan.subagent
+                || scan.reference_backed
+                || scan.root.rollout_id() != root_rollout_id
+            {
                 continue;
             }
             scan.clone()
@@ -821,6 +836,7 @@ async fn projection_swap_graph(
 ) -> Option<DiscoveredLineage> {
     let graph = discover_cached(store, id, scan).await.ok()??;
     if graph.attached
+        || graph.subagent
         || graph.reference_backed
         || graph.lineage.root_rollout_id() != root_rollout_id
         || graph.lineage.leaf_path() != scan.root.rollout_path()
@@ -1036,20 +1052,8 @@ pub(super) async fn indexed_sources(
 ) -> ThreadStoreResult<Option<(DiscoveredLineage, Arc<UncertifiedItemScan>)>> {
     let mut walk = HistoryPageWalk::new(store, id).await?;
     if !matches!(walk.next_older_deferred().await?, WalkStep::Segment) {
-        if let Some(graph) = discover_subagent(store, id).await? {
-            let Some(scan) = scan_ancestors(&graph).await? else {
-                return Err(ThreadStoreError::Conflict {
-                    message: "could not verify subagent history sources".to_string(),
-                });
-            };
-            let scan = Arc::new(scan);
-            let Some(current) = discover_cached_after_scan(store, id, &scan, &graph).await? else {
-                return Err(ThreadStoreError::Conflict {
-                    message: "subagent history sources changed while indexing".to_string(),
-                });
-            };
-            ensure_sources_have_no_pending_migration(store, id, &current).await?;
-            return Ok(Some((current, scan)));
+        if selected_has_subagent_boundary(store, id).await? {
+            return indexed_subagent_sources(store, id).await.map(Some);
         }
         return indexed_attached_sources(store, id).await;
     }
@@ -1126,6 +1130,65 @@ pub(super) async fn indexed_sources(
         persistent_scan::save(store, id, root_rollout_id, scan.clone()).await;
     }
     Ok(Some((current, scan)))
+}
+
+async fn indexed_subagent_sources(
+    store: &LocalThreadStore,
+    id: ThreadId,
+) -> ThreadStoreResult<(DiscoveredLineage, Arc<UncertifiedItemScan>)> {
+    let slot = {
+        let mut scans = store.uncertified_item_scans.lock().await;
+        if !scans.contains_key(&id) && scans.len() >= MAX_CACHED_THREADS {
+            let idle = scans
+                .iter()
+                .find_map(|(id, scan)| (Arc::strong_count(scan) == 1).then_some(*id));
+            if let Some(id) = idle {
+                scans.remove(&id);
+            } else {
+                drop(scans);
+                return index_subagent_uncached(store, id).await;
+            }
+        }
+        scans
+            .entry(id)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(None)))
+            .clone()
+    };
+    let mut cached = slot.lock().await;
+    if let Some(scan) = cached.as_ref()
+        && scan.subagent
+        && let Some(graph) = discover_cached(store, id, scan).await?
+    {
+        ensure_sources_have_no_pending_migration(store, id, &graph).await?;
+        return Ok((graph, scan.clone()));
+    }
+    let (graph, scan) = index_subagent_uncached(store, id).await?;
+    *cached = Some(scan.clone());
+    Ok((graph, scan))
+}
+
+async fn index_subagent_uncached(
+    store: &LocalThreadStore,
+    id: ThreadId,
+) -> ThreadStoreResult<(DiscoveredLineage, Arc<UncertifiedItemScan>)> {
+    let Some(graph) = discover_subagent(store, id).await? else {
+        return Err(ThreadStoreError::Conflict {
+            message: "selected subagent rollout changed".to_string(),
+        });
+    };
+    let Some(scan) = scan_ancestors(&graph).await? else {
+        return Err(ThreadStoreError::Conflict {
+            message: "could not verify subagent history sources".to_string(),
+        });
+    };
+    let scan = Arc::new(scan);
+    let Some(current) = discover_cached_after_scan(store, id, &scan, &graph).await? else {
+        return Err(ThreadStoreError::Conflict {
+            message: "subagent history sources changed while indexing".to_string(),
+        });
+    };
+    ensure_sources_have_no_pending_migration(store, id, &current).await?;
+    Ok((current, scan))
 }
 
 /// Extends an in-memory predecessor scan when the selected root rotated within the same thread.
@@ -1219,6 +1282,7 @@ async fn extend_rotated_scan(
         let graph = DiscoveredLineage {
             attached: false,
             subagent: false,
+            subagent_root: None,
             reference_backed: false,
             lineage: RolloutLineage::from_segments(
                 id,
@@ -1916,6 +1980,7 @@ pub(super) async fn discover(
     Ok(Some(DiscoveredLineage {
         attached: false,
         subagent: false,
+        subagent_root: None,
         reference_backed: false,
         lineage,
         identities,
@@ -1977,6 +2042,7 @@ async fn discover_reference_backed(
     Ok(Some(DiscoveredLineage {
         attached: false,
         subagent: false,
+        subagent_root: None,
         reference_backed: true,
         lineage,
         identities,
@@ -2070,6 +2136,11 @@ async fn discover_subagent(
     Ok(Some(DiscoveredLineage {
         attached: false,
         subagent: true,
+        subagent_root: Some(SubagentRootMetadata {
+            start_ordinal: start,
+            parent: meta.meta.forked_from_id,
+            history_base: meta.meta.history_base,
+        }),
         reference_backed: false,
         lineage,
         identities,
@@ -2117,6 +2188,7 @@ async fn discover_attached(
     Ok(Some(DiscoveredLineage {
         attached: true,
         subagent: false,
+        subagent_root: None,
         reference_backed: false,
         lineage,
         identities,
@@ -2146,13 +2218,8 @@ pub(super) async fn discover_cached(
         }
         return Ok(Some(current));
     }
-    if cached.attached || cached.subagent {
-        let current = if cached.subagent {
-            discover_subagent(store, id).await?
-        } else {
-            discover_attached(store, id).await?
-        };
-        let Some(current) = current else {
+    if cached.attached {
+        let Some(current) = discover_attached(store, id).await? else {
             return Ok(None);
         };
         let Some((root, ancestors)) = current.lineage.segments().split_last() else {
@@ -2176,10 +2243,20 @@ pub(super) async fn discover_cached(
     {
         return Ok(None);
     }
-    let Some(expected_base) = cached_predecessor_position(cached) else {
-        return Ok(None);
+    let expected_base = if cached.subagent {
+        let Some(metadata) = cached.subagent_root.as_ref() else {
+            return Ok(None);
+        };
+        metadata.history_base
+    } else {
+        let Some(base) = cached_predecessor_position(cached) else {
+            return Ok(None);
+        };
+        base
     };
-    let path_snapshot = {
+    let path_snapshot = if cached.subagent && cached.ancestors.is_empty() {
+        None
+    } else {
         let mut snapshot = cached.path_snapshot.lock().await;
         if let Some(current) = snapshot.as_ref()
             && current.is_current().await
@@ -2209,7 +2286,7 @@ pub(super) async fn discover_cached(
         }) {
             return Ok(None);
         }
-    } else {
+    } else if !cached.subagent || !cached.ancestors.is_empty() {
         // Fall back when directory identities cannot establish a stable snapshot.
         let Ok(paths) =
             codex_rollout::index_rollout_paths_by_rollout_id(&store.config.codex_home).await
@@ -2252,19 +2329,38 @@ pub(super) async fn discover_cached(
             continue;
         }
         let meta = &head.session_meta.meta;
+        let valid_child = if cached.subagent {
+            cached.subagent_root.as_ref().is_some_and(|expected| {
+                meta.subagent_history_start_ordinal == Some(expected.start_ordinal)
+                    && meta.forked_from_id == expected.parent
+            })
+        } else {
+            meta.subagent_history_start_ordinal.is_none()
+        };
         if meta.id != id
             || meta.history_mode != ThreadHistoryMode::Paginated
             || meta.segment_id != cached.root.segment_id
             || meta.attached_thread
-            || meta.subagent_history_start_ordinal.is_some()
+            || !valid_child
             || meta.history_base != expected_base
             || head.leading_reference.is_some()
-            || head.first_local_ordinal != cached.root.start_ordinal()
+            || head.first_local_ordinal
+                != if cached.subagent {
+                    cached.root.physical_start_ordinal
+                } else {
+                    cached.root.start_ordinal()
+                }
         {
             return Ok(None);
         }
         if let Some(snapshot) = &path_snapshot
             && !snapshot.is_current().await
+        {
+            return Ok(None);
+        }
+        if cached.subagent
+            && (!source_identities_unchanged(&cached.ancestors, &cached.identities).await
+                || !walk.selected_is_current().await?)
         {
             return Ok(None);
         }
@@ -2278,7 +2374,8 @@ pub(super) async fn discover_cached(
         identities.push(identity);
         return Ok(Some(DiscoveredLineage {
             attached: false,
-            subagent: false,
+            subagent: cached.subagent,
+            subagent_root: cached.subagent_root.clone(),
             reference_backed: false,
             lineage: RolloutLineage::from_segments(
                 id,
@@ -2435,6 +2532,7 @@ async fn scan_ancestors_with_prefix(
     Ok(Some(UncertifiedItemScan {
         attached: graph.attached,
         subagent: graph.subagent,
+        subagent_root: graph.subagent_root.clone(),
         reference_backed: graph.reference_backed,
         root,
         ancestors: segments[..segments.len() - 1].to_vec(),
