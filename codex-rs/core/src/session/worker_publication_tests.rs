@@ -1,8 +1,10 @@
 //! A tool call can finish verification before the next step publishes its MCP runtime.
 
-use super::*;
+use super::executor_server;
+use crate::McpRefreshReason;
 use crate::environment_selection::ThreadEnvironments;
 use crate::session::environment::ThreadEnvironmentDefaults;
+use crate::session::mcp_runtime::McpPublishOutcome;
 use crate::session::tests::HeldStepTask;
 use crate::session::tests::install_initial_secondary_for_test;
 use crate::session::tests::make_session_and_context_with_config;
@@ -11,8 +13,13 @@ use crate::thread_manager::StartupEnvironmentDiscovery;
 use codex_protocol::config_types::TrustLevel;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::TurnEnvironmentSelection;
+use pretty_assertions::assert_eq;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 /// Interruptions after successful verification but before publication.
 #[derive(Clone, Copy)]
@@ -20,12 +27,14 @@ enum Interruption {
     Cancelled,
     SecondWorker,
     ChangedPolicy,
+    SignedOut,
     ReplacedRegistration,
 }
 
 #[test_case::test_case(Interruption::Cancelled; "cancelled_publication")]
 #[test_case::test_case(Interruption::SecondWorker; "second_worker_verified")]
 #[test_case::test_case(Interruption::ChangedPolicy; "policy_changed")]
+#[test_case::test_case(Interruption::SignedOut; "signed_out_during_publication")]
 #[test_case::test_case(Interruption::ReplacedRegistration; "registration_replaced")]
 #[tokio::test]
 async fn interrupted_publication_requires_fresh_worker_verification(interruption: Interruption) {
@@ -40,14 +49,13 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
     let manager = environments.environment_manager();
     let mut selections = session.configured_environment_selections().await;
     let mut servers = Vec::new();
+    let starts = Arc::new(AtomicUsize::new(0));
     for id in ["first", "second"] {
-        let (url, starts, server) = codex_exec_server_test_support::counting_executor()
-            .await
-            .expect("executor");
+        let (url, server) = executor_server(None, &starts).await;
         manager
             .upsert_environment(id.into(), url, None)
             .expect("register");
-        servers.push((starts, server));
+        servers.push(server);
         selections.push(TurnEnvironmentSelection {
             environment_id: id.into(),
             config: EnvironmentConfigState::FromThread,
@@ -140,7 +148,7 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
                 .upsert_environment("first".into(), "ws://127.0.0.1:1".into(), None)
                 .expect("replace registration");
         }
-        Interruption::Cancelled => {}
+        Interruption::Cancelled | Interruption::SignedOut => {}
     }
     {
         let publication = session.publish_mcp_runtime(
@@ -157,7 +165,14 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
                     std::task::Poll::Ready(McpPublishOutcome::NotPublished)
                 ));
             }
-            _ => assert!(futures::poll!(publication.as_mut()).is_pending()),
+            _ => {
+                assert!(futures::poll!(publication.as_mut()).is_pending());
+                if matches!(interruption, Interruption::SignedOut) {
+                    let owner = auth.auth_owner();
+                    auth.reload().await;
+                    assert!(!owner.is_current());
+                }
+            }
         }
     }
     drop(claim);
@@ -177,19 +192,43 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
                 .resolve_env(Some("first"))
                 .expect("fresh verification");
             assert!(!Arc::ptr_eq(previous.environment(), worker.environment()));
+            assert!(!Arc::ptr_eq(
+                previous
+                    .verified_project_instructions
+                    .as_ref()
+                    .expect("old instructions"),
+                worker
+                    .verified_project_instructions
+                    .as_ref()
+                    .expect("fresh instructions"),
+            ));
             assert!(previous.environment().check_connected_view().is_err());
             assert!(step.environments.resolve_env(Some("first")).is_err());
+            let published = session
+                .capture_step_context(Arc::clone(&turn), &cancelled)
+                .await
+                .expect("publish verified workers");
+            let selected = published
+                .environments
+                .resolve_env(Some("first"))
+                .expect("available on the next step");
+            assert!(Arc::ptr_eq(worker.environment(), selected.environment()));
             if matches!(interruption, Interruption::SecondWorker) {
-                fresh.resolve_env(Some("second")).expect("second worker");
+                published
+                    .environments
+                    .resolve_env(Some("second"))
+                    .expect("second worker");
             }
         }
-        Interruption::ChangedPolicy | Interruption::ReplacedRegistration => {
+        Interruption::ChangedPolicy
+        | Interruption::SignedOut
+        | Interruption::ReplacedRegistration => {
             assert!(retry.is_err(), "a revoked selection cannot be reverified");
         }
     }
     finish.notify_one();
-    for (starts, server) in servers {
-        assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    for server in servers {
         server.abort();
         let _ = server.await;
     }
