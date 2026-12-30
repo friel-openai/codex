@@ -33,6 +33,8 @@ enum Interruption {
     Cancelled,
     SecondWorker,
     ChangedPolicy,
+    ChangedTrust,
+    ChangedStartupGrace,
     SignedOut,
     ReplacedRegistration,
     NoOtherChange,
@@ -46,6 +48,8 @@ enum Interruption {
 #[test_case::test_case(Interruption::NoOtherChange, true; "user_reload")]
 #[test_case::test_case(Interruption::SecondWorker, true; "user_reload_and_second_worker")]
 #[test_case::test_case(Interruption::ChangedPolicy, true; "user_reload_changed_worker_inputs")]
+#[test_case::test_case(Interruption::ChangedTrust, true; "user_reload_changed_project_trust")]
+#[test_case::test_case(Interruption::ChangedStartupGrace, true; "user_reload_changed_startup_grace")]
 #[test_case::test_case(Interruption::SignedOut, true; "user_reload_and_sign_out")]
 #[test_case::test_case(Interruption::ReplacedRegistration, true; "user_reload_and_replaced_registration")]
 #[tokio::test]
@@ -114,13 +118,21 @@ async fn interrupted_publication_requires_fresh_worker_verification(
             .expect("waiting for worker config");
         let original = session.get_config().await;
         let mut next = original.as_ref().clone();
-        if matches!(interruption, Interruption::ChangedPolicy) {
-            next.features
+        match interruption {
+            Interruption::ChangedPolicy => next
+                .features
                 .set_enabled(
                     Feature::CriticalPathTiming,
                     !original.features.enabled(Feature::CriticalPathTiming),
                 )
-                .unwrap();
+                .unwrap(),
+            Interruption::ChangedTrust => {
+                next.active_project.trust_level = Some(TrustLevel::Trusted);
+            }
+            Interruption::ChangedStartupGrace => {
+                next.mcp_optional_startup_grace += std::time::Duration::from_millis(1);
+            }
+            _ => {}
         }
         assert_eq!(
             session.refresh_runtime_config(original, next).await,
@@ -223,6 +235,11 @@ async fn interrupted_publication_requires_fresh_worker_verification(
                 .resolve_env(Some("first"))
                 .expect("available on the next step");
             assert!(Arc::ptr_eq(worker.environment(), selected.environment()));
+            if user_reload {
+                tokio::time::timeout(std::time::Duration::from_secs(2), read_started.notified())
+                    .await
+                    .expect("fresh worker config read");
+            }
             if matches!(interruption, Interruption::SecondWorker) {
                 published
                     .environments
@@ -231,6 +248,8 @@ async fn interrupted_publication_requires_fresh_worker_verification(
             }
         }
         Interruption::ChangedPolicy
+        | Interruption::ChangedTrust
+        | Interruption::ChangedStartupGrace
         | Interruption::SignedOut
         | Interruption::ReplacedRegistration => {
             assert!(retry.is_err(), "a revoked selection cannot be reverified");

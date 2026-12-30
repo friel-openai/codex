@@ -38,6 +38,41 @@ fn directory_updates_cannot_erase_concurrent_mcp_refusals() {
 }
 
 #[test]
+fn unchanged_user_reload_preserves_only_fresh_worker_verification() {
+    let refresh = McpRefresh::new();
+    refresh.invalidate(McpRefreshReason::UserConfigReapplied);
+    assert!(refresh.permits_worker_retry(false));
+    assert!(refresh.permits_worker_retry(true));
+    assert!(!refresh.blocks_workspace_recheck());
+    refresh.invalidate(McpRefreshReason::RequestedWorkerVerified);
+    assert!(refresh.permits_worker_retry(false));
+    assert!(!refresh.blocks_workspace_recheck());
+    refresh.invalidate(McpRefreshReason::McpConfigReapplied);
+    assert!(!refresh.permits_worker_retry(false));
+    assert!(refresh.blocks_workspace_recheck());
+    refresh.invalidate(McpRefreshReason::RuntimeAuthChanged);
+    assert!(refresh.permits_worker_retry(false));
+    assert!(!refresh.blocks_workspace_recheck());
+
+    for cause in [
+        McpRefreshReason::UserConfigReloaded,
+        McpRefreshReason::UserConfigFilesReloaded,
+        McpRefreshReason::McpConfigReloaded,
+        McpRefreshReason::EnvironmentBindingsChanged,
+        McpRefreshReason::SessionPermissionsGranted,
+        McpRefreshReason::AccountLoggedOut,
+        McpRefreshReason::PreviousRefreshUnpublished,
+    ] {
+        let mixed = McpRefresh::new();
+        mixed.invalidate(McpRefreshReason::UserConfigReapplied);
+        mixed.invalidate(McpRefreshReason::RequestedWorkerVerified);
+        mixed.invalidate(cause);
+        assert!(!mixed.permits_worker_retry(false));
+        assert!(!mixed.permits_worker_retry(true));
+    }
+}
+
+#[test]
 fn worker_verification_never_masks_a_pending_policy_change() {
     let refresh = McpRefresh::new();
     refresh.invalidate(McpRefreshReason::RequestedWorkerVerified);
