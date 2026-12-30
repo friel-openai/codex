@@ -4962,8 +4962,8 @@ async fn scheduler_materialized_thread_unloads_and_retries_after_supervisor_fail
         vec![
             responses::sse_failed(
                 "supervisor-failure-1",
-                "model_not_found",
-                "saved model unavailable",
+                "server_error",
+                "temporary provider error",
             ),
             responses::sse_failed(
                 "supervisor-failure-2",
@@ -5059,14 +5059,43 @@ async fn scheduler_materialized_thread_unloads_and_retries_after_supervisor_fail
             Some(Utc::now().timestamp_millis() - 1),
         )
         .await?;
-    let _second = TestAppServer::builder()
+    let second = TestAppServer::builder()
         .with_codex_home(codex_home.path())
         .without_managed_config()
         .build()
         .await?;
     wait_for_responses_request_count(&server, /*expected_count*/ 2).await?;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let deadline = state_db
+                .thread_goals()
+                .get_thread_goal_supervisor_snoozed_until_ms(thread_id, &goal.goal_id)
+                .await?;
+            if deadline == Some(i64::MAX) {
+                return Ok::<(), anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await??;
+    drop(second);
+
+    // The second helper hit a permanent model rejection. Restart must not
+    // turn that rejection into a new scheduled activation.
+    let _third = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_managed_config()
+        .build_initialized()
+        .await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     wait_for_responses_request_count(&server, /*expected_count*/ 2).await?;
+    assert_eq!(
+        state_db
+            .thread_goals()
+            .get_thread_goal_supervisor_snoozed_until_ms(thread_id, &goal.goal_id)
+            .await?,
+        Some(i64::MAX)
+    );
 
     Ok(())
 }

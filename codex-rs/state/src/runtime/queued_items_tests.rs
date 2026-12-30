@@ -74,6 +74,100 @@ async fn native_mail_acceptance_survives_reopen_and_never_enters_user_queue() {
 }
 
 #[tokio::test]
+async fn supervisor_errors_coalesce_only_while_unread_across_restart() {
+    let (runtime, thread) = runtime_with_thread().await;
+    let queue = runtime.thread_queue();
+    let group = "0123456789abcdef01234567";
+    let other = "0123456789abcdef01234568";
+    let status = |group: &str, index: u8| NativeMail {
+        message_id: format!("amsg_status_{group}_{index}"),
+        submission_id: index.to_string(),
+        fingerprint: [index; 32],
+        payload: group.to_owned(),
+    };
+    let first = status(group, 1);
+    let second = status(group, 2);
+    let (a, b) = tokio::join!(
+        queue.accept_supervisor_error(thread, &first, group, str::eq),
+        queue.accept_supervisor_error(thread, &second, group, str::eq),
+    );
+    let (accepted, id) = match (a.unwrap(), b.unwrap()) {
+        (None, Some(id)) => (first, id),
+        (Some(id), None) => (second, id),
+        _ => panic!("expected exactly one new notification"),
+    };
+    assert_eq!(id, accepted.submission_id);
+    let config = runtime.sqlite().clone();
+    drop(runtime);
+    let db = StateRuntime::init(config, "test-provider".into())
+        .await
+        .unwrap();
+    let queue = db.thread_queue();
+    assert_eq!(
+        queue
+            .accept_supervisor_error(thread, &status(group, 3), group, str::eq)
+            .await
+            .unwrap(),
+        Some(id)
+    );
+    assert_eq!(
+        queue
+            .accept_supervisor_error(thread, &status(other, 4), other, str::eq)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        queue
+            .accept_supervisor_error(ThreadId::new(), &status(group, 5), group, str::eq)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        queue
+            .accept_native_mail(
+                thread,
+                &format!("amsg_status_{group}_user"),
+                "user",
+                &[6; 32],
+                "user"
+            )
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(queue.pending_native_mail(thread).await.unwrap().len(), 3);
+    queue
+        .confirm_native_mail(thread, &accepted.message_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        queue
+            .accept_supervisor_error(thread, &status(group, 7), group, str::eq)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        queue
+            .accept_supervisor_error(thread, &accepted, group, str::eq)
+            .await
+            .unwrap(),
+        Some(accepted.submission_id.clone())
+    );
+    let mut conflict = accepted;
+    conflict.fingerprint = [0; 32];
+    assert!(
+        queue
+            .accept_supervisor_error(thread, &conflict, group, str::eq)
+            .await
+            .is_err()
+    );
+    assert_eq!(queue.pending_native_mail(thread).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
 async fn conflicting_native_mail_rolls_back_the_entire_batch() {
     let (runtime, thread) = runtime_with_thread().await;
     let queue = runtime.thread_queue();

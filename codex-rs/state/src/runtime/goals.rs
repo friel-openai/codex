@@ -787,6 +787,32 @@ WHERE thread_id = ? AND goal_id = ?
             .flatten())
     }
 
+    /// A terminal helper can race replacement of the goal. Never overwrite a
+    /// newer goal's schedule with a hold for the old model.
+    pub async fn hold_supervisor_for_rejected_model(
+        &self,
+        thread_id: ThreadId,
+        goal_id: &str,
+    ) -> anyhow::Result<bool> {
+        let result = sqlx::query(
+            "INSERT INTO thread_goal_supervisor_state
+             (thread_id, goal_id, snoozed_until_ms, updated_at_ms)
+             SELECT thread_id, goal_id, ?, ? FROM thread_goals
+             WHERE thread_id = ? AND goal_id = ? AND status = 'active'
+             ON CONFLICT(thread_id) DO UPDATE SET
+               goal_id = excluded.goal_id,
+               snoozed_until_ms = excluded.snoozed_until_ms,
+               updated_at_ms = excluded.updated_at_ms",
+        )
+        .bind(i64::MAX)
+        .bind(datetime_to_epoch_millis(Utc::now()))
+        .bind(thread_id.to_string())
+        .bind(goal_id)
+        .execute_with_busy_retry(self.pool.as_ref())
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
     pub async fn set_thread_goal_supervisor_snoozed_until_ms(
         &self,
         thread_id: ThreadId,
@@ -2044,6 +2070,57 @@ mod tests {
             .expect("goal should exist");
         assert_eq!(100, goal.tokens_used);
         assert_eq!(10, goal.time_used_seconds);
+    }
+
+    #[tokio::test]
+    async fn rejected_model_hold_survives_restart_and_cannot_replace_a_new_goal_schedule() {
+        let runtime = test_runtime().await;
+        let thread = test_thread_id();
+        upsert_test_thread(&runtime, thread).await;
+        let goals = runtime.thread_goals();
+        let first = goals
+            .replace_thread_goal(thread, "old", crate::ThreadGoalStatus::Active, None)
+            .await
+            .unwrap();
+        assert!(
+            goals
+                .hold_supervisor_for_rejected_model(thread, &first.goal_id)
+                .await
+                .unwrap()
+        );
+        let config = runtime.sqlite().clone();
+        drop(runtime);
+        let db = crate::StateRuntime::init(config, "test-provider".into())
+            .await
+            .unwrap();
+        let goals = db.thread_goals();
+        let schedule = goals
+            .get_active_goal_supervisor_schedule(thread)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(schedule.snoozed_until_ms, Some(i64::MAX));
+        let next = goals
+            .replace_thread_goal(thread, "new", crate::ThreadGoalStatus::Active, None)
+            .await
+            .unwrap();
+        goals
+            .set_thread_goal_supervisor_snoozed_until_ms(thread, &next.goal_id, Some(987))
+            .await
+            .unwrap();
+        assert!(
+            !goals
+                .hold_supervisor_for_rejected_model(thread, &first.goal_id)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            goals
+                .get_thread_goal_supervisor_snoozed_until_ms(thread, &next.goal_id)
+                .await
+                .unwrap(),
+            Some(987)
+        );
     }
 
     #[tokio::test]

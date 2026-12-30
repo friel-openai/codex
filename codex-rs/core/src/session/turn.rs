@@ -1587,9 +1587,19 @@ pub(crate) async fn run_turn(
                 sess.track_turn_codex_error(turn_context.as_ref(), &e);
                 let mut error_event = terminal_error_event(&e, /*message_prefix*/ None);
                 let model = &step_context.settings.model_info;
+                let rejection = rejected_model_reason(e.details(), &model.slug);
+                if crate::goal_supervisor::is_goal_supervisor_helper_source(
+                    &turn_context.session_source,
+                ) && (matches!(e.details(), CodexErrorDetails::ModelNotFound { .. })
+                    || rejection.is_some())
+                {
+                    sess.goal_supervisor_runtime
+                        .model_rejected
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
                 if turn_context.model_profile.is_none()
                     && model.slug == model.request_model_slug()
-                    && let Some(reason) = rejected_model_reason(e.details(), &model.slug)
+                    && let Some(reason) = rejection
                 {
                     let presets = sess.services.models_manager.try_list_models().ok();
                     error_event.message = model_selection_hint(

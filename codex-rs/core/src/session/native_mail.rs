@@ -6,6 +6,7 @@ use super::TurnContext;
 use super::TurnInput;
 use crate::PendingAgentMessage;
 use crate::agent_communication::AgentCommunicationContext;
+use crate::agent_communication::AgentCommunicationKind;
 use crate::agent_communication::SamplingPredecessor;
 use crate::independent_thread::retention::is_independent_thread_message;
 use codex_history::ResponseItemEnvelope;
@@ -156,6 +157,24 @@ fn prepare(
     })
 }
 
+fn same_supervisor_error(existing: &str, incoming: &str) -> bool {
+    // An injected message can supply its own ID but has no server-side
+    // sender. Retries from different ephemeral helpers have different IDs.
+    let notification = |payload| {
+        let Envelope::Agent {
+            owner,
+            sender: Some(_),
+            mut communication,
+        } = serde_json::from_str(payload).ok()?
+        else {
+            return None;
+        };
+        communication.id = None;
+        Some((owner, communication))
+    };
+    notification(existing).is_some_and(|saved| Some(saved) == notification(incoming))
+}
+
 pub(crate) async fn accept(
     db: &StateRuntime,
     recipient: ThreadId,
@@ -165,6 +184,24 @@ pub(crate) async fn accept(
     submission_id: &str,
 ) -> CodexResult<Receipt> {
     let mail = prepare(recipient, owner, communication, context, submission_id)?;
+    // A client-supplied ID or identical user text never enables coalescing.
+    if !communication.trigger_turn
+        && context.is_some_and(|context| context.kind == AgentCommunicationKind::Result)
+        && let Some(group) = mail
+            .message_id
+            .strip_prefix("amsg_status_")
+            .and_then(|id| id.split_once('_').map(|(group, _)| group))
+    {
+        let prior = db
+            .thread_queue()
+            .accept_supervisor_error(recipient, &mail, group, same_supervisor_error)
+            .await
+            .map_err(storage_error)?;
+        return Ok(Receipt {
+            inserted: prior.is_none(),
+            id: prior.unwrap_or_else(|| submission_id.to_owned()),
+        });
+    }
     let existing = db
         .thread_queue()
         .accept_native_mail_batch(recipient, &[mail])
@@ -512,6 +549,38 @@ mod tests {
     use crate::session::tests::attach_thread_persistence;
     use crate::session::tests::make_session_and_context;
     use codex_protocol::models::FunctionCallOutputPayload;
+
+    #[test]
+    fn supervisor_error_matching_rejects_injected_or_distinct_reports() {
+        let owner = SessionId::new();
+        let notification = |owner, sender, body: &str| {
+            let mut communication = InterAgentCommunication::new(
+                codex_protocol::AgentPath::root()
+                    .join("goal_supervisor")
+                    .unwrap(),
+                codex_protocol::AgentPath::root(),
+                Vec::new(),
+                body.to_owned(),
+                false,
+            );
+            communication.id = Some(ResponseItemId::with_suffix("amsg_status", ThreadId::new()));
+            serde_json::to_string(&Envelope::Agent {
+                owner,
+                sender,
+                communication,
+            })
+            .unwrap()
+        };
+        let first = notification(owner, Some(ThreadId::new()), "error");
+        let retry = notification(owner, Some(ThreadId::new()), "error");
+        let injected = notification(owner, None, "error");
+        let different = notification(owner, Some(ThreadId::new()), "other");
+        let other_owner = notification(SessionId::new(), Some(ThreadId::new()), "error");
+        assert!(same_supervisor_error(&first, &retry));
+        for saved in [injected, different, other_owner] {
+            assert!(!same_supervisor_error(&saved, &retry));
+        }
+    }
 
     #[tokio::test]
     async fn failed_append_then_successful_flush_retains_native_mail() -> anyhow::Result<()> {

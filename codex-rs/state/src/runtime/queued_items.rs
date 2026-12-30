@@ -17,6 +17,13 @@ pub struct NativeMail {
     pub payload: String,
 }
 
+/// IDs narrow the lookup, but only the receiver can recognize a matching
+/// supervisor notification in the serialized envelope.
+struct SupervisorErrorMatch {
+    prefix: String,
+    equivalent: fn(&str, &str) -> bool,
+}
+
 /// SQLite-backed persistence for durable, thread-scoped user messages.
 #[derive(Clone)]
 pub struct SqliteQueueStore {
@@ -51,6 +58,34 @@ impl SqliteQueueStore {
         thread_id: ThreadId,
         messages: &[NativeMail],
     ) -> anyhow::Result<Vec<Option<String>>> {
+        self.accept_batch(thread_id, messages, None).await
+    }
+
+    /// An error may recur after acknowledgement. Only a still-unread
+    /// notification can represent another failure of the same supervisor.
+    pub async fn accept_supervisor_error(
+        &self,
+        thread_id: ThreadId,
+        mail: &NativeMail,
+        group: &str,
+        equivalent: fn(&str, &str) -> bool,
+    ) -> anyhow::Result<Option<String>> {
+        anyhow::ensure!(group.len() == 24 && group.bytes().all(|b| b.is_ascii_hexdigit()));
+        let prefix = format!("amsg_status_{group}_");
+        anyhow::ensure!(mail.message_id.starts_with(&prefix));
+        let error = SupervisorErrorMatch { prefix, equivalent };
+        let mut receipts = self
+            .accept_batch(thread_id, std::slice::from_ref(mail), Some(error))
+            .await?;
+        Ok(receipts.pop().expect("one receipt per message"))
+    }
+
+    async fn accept_batch(
+        &self,
+        thread_id: ThreadId,
+        messages: &[NativeMail],
+        error: Option<SupervisorErrorMatch>,
+    ) -> anyhow::Result<Vec<Option<String>>> {
         let mut conn = self.pool.acquire().await?;
         // The ordinary user queue uses NORMAL. Do not change the durability
         // of a pooled connection borrowed later by another caller.
@@ -60,6 +95,29 @@ impl SqliteQueueStore {
             .await?;
         let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
         let thread = thread_id.to_string();
+        if let Some(SupervisorErrorMatch { prefix, equivalent }) = error {
+            // Check under BEGIN IMMEDIATE so a concurrent send or confirmation
+            // cannot pass between the lookup and insertion. Exact-ID retries
+            // still go through the original fingerprint check below.
+            let prior: Option<(String, String)> = sqlx::query_as(
+                "SELECT submission_id, payload FROM frodex_native_mail
+                 WHERE thread_id = ? AND message_id GLOB ? AND payload IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM frodex_native_mail WHERE thread_id = ? AND message_id = ?)
+                 ORDER BY sequence DESC LIMIT 1",
+            )
+            .bind(&thread)
+            .bind(format!("{prefix}*"))
+            .bind(&thread)
+            .bind(&messages[0].message_id)
+            .fetch_optional(tx.as_mut())
+            .await?;
+            if let Some((id, payload)) = prior
+                && equivalent(&payload, &messages[0].payload)
+            {
+                tx.commit().await?;
+                return Ok(vec![Some(id)]);
+            }
+        }
         let mut receipts = Vec::with_capacity(messages.len());
         for NativeMail {
             message_id,

@@ -27,6 +27,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -40,8 +41,13 @@ const MAX_SUPERVISOR_SNOOZE_REASON_CHARS: usize = 120;
 const INITIAL_SUPERVISOR_FAILURE_RETRY_SECONDS: u64 = 60;
 const MAX_SUPERVISOR_FAILURE_RETRY_SECONDS: u64 = 60 * 60;
 const SUPERVISOR_FAILURE_JITTER_DIVISOR: u64 = 5;
+// Older schedulers also honor this deadline after restart. A user turn or
+// explicit goal resume clears it without changing the active goal's status.
+const WAIT_FOR_MODEL_SELECTION: i64 = i64::MAX;
 
 pub(crate) struct GoalSupervisorRuntimeState {
+    /// Set on the ephemeral helper before publishing its terminal status.
+    pub(crate) model_rejected: AtomicBool,
     transition_lock: Arc<Mutex<()>>,
     idle_shutdown: StdMutex<IdleShutdownState>,
     active_helper_id: Mutex<Option<ThreadId>>,
@@ -58,6 +64,7 @@ pub(crate) struct GoalSupervisorRuntimeState {
 impl GoalSupervisorRuntimeState {
     pub(crate) fn new() -> Self {
         Self {
+            model_rejected: AtomicBool::new(false),
             transition_lock: Arc::new(Mutex::new(())),
             idle_shutdown: StdMutex::new(IdleShutdownState::default()),
             active_helper_id: Mutex::new(None),
@@ -431,6 +438,9 @@ async fn maybe_start_supervisor_checkin_locked(
         return Ok(());
     }
     if let Some(delay) = persisted_snooze_delay(session, goal_id).await? {
+        if delay == Duration::MAX {
+            return Ok(());
+        }
         let wake = SupervisorWakeDeadline {
             goal_id: goal_id.to_string(),
             deadline: Instant::now() + delay,
@@ -445,7 +455,8 @@ async fn maybe_start_supervisor_checkin_locked(
     let helper_id = match spawn_supervisor_helper(session, goal).await {
         Ok(helper_id) => helper_id,
         Err(err) => {
-            schedule_supervisor_failure_retry_locked(session, goal_id, &err.to_string()).await;
+            schedule_supervisor_failure_retry_locked(session, goal_id, &err.to_string(), false)
+                .await;
             return Err(err);
         }
     };
@@ -674,11 +685,19 @@ async fn defer_failed_supervisor_helper_locked(
         return finish_supervisor_helper_locked(session, helper_thread_id).await;
     };
 
+    let model_rejected = matches!(terminal_status, AgentStatus::Errored(_))
+        && session
+            .services
+            .local_agent_runtime
+            .control(session.session_id())
+            .supervisor_model_rejected(helper_thread_id)
+            .await;
     let finish_result = finish_supervisor_helper_locked(session, helper_thread_id).await;
     schedule_supervisor_failure_retry_locked(
         session,
         active_goal_id.as_str(),
         &supervisor_terminal_status_description(&terminal_status),
+        model_rejected,
     )
     .await;
     finish_result
@@ -690,6 +709,7 @@ async fn schedule_supervisor_failure_retry_locked(
     session: &Arc<Session>,
     goal_id: &str,
     failure: &str,
+    model_rejected: bool,
 ) {
     let retry_active_goal = if let Some(state_db) = session.state_db().as_ref() {
         match state_db
@@ -720,6 +740,30 @@ async fn schedule_supervisor_failure_retry_locked(
         return;
     }
 
+    if model_rejected && let Some(state_db) = session.state_db() {
+        match state_db
+            .thread_goals()
+            .hold_supervisor_for_rejected_model(session.thread_id, goal_id)
+            .await
+        {
+            Ok(false) => return,
+            Ok(true) => {
+                invalidate_supervisor_wakeup(session).await;
+                *session.goal_supervisor_runtime.snoozed_until.lock().await = None;
+                reset_failure_backoff(session).await;
+                session.send_event_raw(Event {
+                    id: format!("goal-supervisor-model-{}", ThreadId::new()),
+                    msg: EventMsg::Warning(WarningEvent {
+                        message: format!(
+                            "Goal supervisor model rejected: {failure}. Select a supported model and start a turn or resume the goal to retry.",
+                        ),
+                    }),
+                }).await;
+                return;
+            }
+            Err(err) => warn!("failed to persist supervisor model rejection: {err}"),
+        }
+    }
     let retry = next_failure_retry(session, goal_id).await;
     let retry_delay_ms = i64::try_from(retry.delay.as_millis()).unwrap_or(i64::MAX);
     let persisted_deadline_ms = Utc::now().timestamp_millis().saturating_add(retry_delay_ms);
@@ -1337,6 +1381,9 @@ async fn persisted_snooze_delay(
         return Ok(None);
     };
     let now_ms = Utc::now().timestamp_millis();
+    if snoozed_until_ms == WAIT_FOR_MODEL_SELECTION {
+        return Ok(Some(Duration::MAX));
+    }
     if snoozed_until_ms <= now_ms {
         state_db
             .thread_goals()

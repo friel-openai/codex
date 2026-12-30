@@ -165,6 +165,21 @@ impl LocalAgentControl {
         self.runtime.mailboxes.remove(agent_id);
     }
 
+    pub(crate) async fn supervisor_model_rejected(&self, agent_id: ThreadId) -> bool {
+        let Ok(state) = self.upgrade() else {
+            return false;
+        };
+        let Ok(thread) = state.get_thread(agent_id).await else {
+            return false;
+        };
+        thread.session.session_id() == self.session_id()
+            && thread
+                .session
+                .goal_supervisor_runtime
+                .model_rejected
+                .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub(crate) async fn finish_internal_helper_thread(
         &self,
         agent_id: ThreadId,

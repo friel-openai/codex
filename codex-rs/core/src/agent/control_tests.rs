@@ -12228,6 +12228,16 @@ async fn tree_shutdown_cancels_goal_supervisor_without_failure_retry_inner() -> 
 }
 
 #[test]
+fn rejected_supervisor_model_waits_for_manual_resume() -> anyhow::Result<()> {
+    run_goal_supervisor_test(
+        "rejected_supervisor_model_waits_for_manual_resume",
+        failed_goal_supervisor_waits_for_one_persisted_retry_inner(
+            SupervisorFailurePhase::RejectedModel,
+        ),
+    )
+}
+
+#[test]
 fn failed_goal_supervisor_waits_for_one_persisted_retry() -> anyhow::Result<()> {
     for phase in [
         SupervisorFailurePhase::Startup,
@@ -12246,6 +12256,7 @@ fn failed_goal_supervisor_waits_for_one_persisted_retry() -> anyhow::Result<()> 
 enum SupervisorFailurePhase {
     Startup,
     Running,
+    RejectedModel,
 }
 
 async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
@@ -12255,7 +12266,9 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
         SupervisorFailurePhase::Startup => {
             (0, 1, "agent path `/root/goal_supervisor` already exists")
         }
-        SupervisorFailurePhase::Running => (1, 2, "saved model unavailable"),
+        SupervisorFailurePhase::Running | SupervisorFailurePhase::RejectedModel => {
+            (1, 2, "saved model unavailable")
+        }
     };
     let server = start_mock_server().await;
     let request_log = mount_sse_sequence(
@@ -12264,7 +12277,11 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
             .map(|index| {
                 sse_failed(
                     &format!("supervisor-failure-{index}"),
-                    "model_not_found",
+                    if matches!(phase, SupervisorFailurePhase::RejectedModel) {
+                        "model_not_found"
+                    } else {
+                        "server_error"
+                    },
                     "saved model unavailable",
                 )
             })
@@ -12329,7 +12346,7 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
                 });
             Some(agent_id)
         }
-        SupervisorFailurePhase::Running => None,
+        SupervisorFailurePhase::Running | SupervisorFailurePhase::RejectedModel => None,
     };
     let start_result = crate::goal_supervisor::maybe_start_supervisor_checkin(
         &parent_thread.session,
@@ -12344,7 +12361,7 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
                 .to_string()
                 .contains(expected_failure)
         ),
-        SupervisorFailurePhase::Running => start_result?,
+        SupervisorFailurePhase::Running | SupervisorFailurePhase::RejectedModel => start_result?,
     }
     if let Some(agent_id) = blocking_agent_id {
         parent_control
@@ -12369,6 +12386,65 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
     })
     .await??;
     assert_eq!(request_log.requests().len(), initial_requests);
+    if matches!(phase, SupervisorFailurePhase::RejectedModel) {
+        assert_eq!(first_deadline_ms, i64::MAX);
+        for _ in 0..3 {
+            crate::goal_supervisor::maybe_start_supervisor_checkin(
+                &parent_thread.session,
+                &goal_id,
+                &goal,
+            )
+            .await?;
+        }
+        assert_eq!(request_log.requests().len(), 1);
+        assert_eq!(
+            crate::goal_supervisor::scheduled_supervisor_wakeup_generation_for_test(
+                &parent_thread.session,
+            )
+            .await,
+            None
+        );
+        assert_eq!(
+            state_db
+                .thread_goals()
+                .get_thread_goal(parent_thread_id)
+                .await?
+                .unwrap()
+                .status,
+            codex_state::ThreadGoalStatus::Active
+        );
+        parent_thread
+            .maybe_start_goal_supervisor_checkin_after_goal_resume(&goal_id, &goal)
+            .await?;
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if request_log.requests().len() == 2
+                    && harness.manager.list_thread_ids().await == vec![parent_thread_id]
+                    && state_db
+                        .thread_goals()
+                        .get_thread_goal_supervisor_snoozed_until_ms(parent_thread_id, &goal_id)
+                        .await
+                        .unwrap()
+                        == Some(i64::MAX)
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        let mail = state_db
+            .thread_queue()
+            .pending_native_mail(parent_thread_id)
+            .await?;
+        assert_eq!(
+            mail.len(),
+            1,
+            "two failed helpers should leave one unread error"
+        );
+        assert!(mail[0].2.contains(expected_failure));
+        return Ok(());
+    }
     assert_eq!(
         crate::goal_supervisor::supervisor_failure_count_for_test(&parent_thread.session).await,
         1

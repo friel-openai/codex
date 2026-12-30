@@ -16,12 +16,12 @@ async fn goal_resume_clears_supervisor_failure_backoff_inner() -> anyhow::Result
         vec![
             sse_failed(
                 "supervisor-failure-1",
-                "model_not_found",
+                "server_error",
                 "saved model unavailable",
             ),
             sse_failed(
                 "supervisor-failure-2",
-                "model_not_found",
+                "server_error",
                 "saved model unavailable",
             ),
         ],
@@ -150,7 +150,7 @@ async fn goal_resume_replaces_a_terminal_owned_supervisor_without_backoff_inner(
             .set_delay(Duration::from_millis(250)),
             sse_response(sse_failed(
                 "supervisor-replacement-failure",
-                "model_not_found",
+                "server_error",
                 "saved model unavailable",
             )),
         ],

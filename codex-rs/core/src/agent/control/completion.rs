@@ -141,10 +141,31 @@ impl LocalAgentControl {
             "{parent_thread_id}:{}:{}",
             outcome.thread_id, outcome.turn_id
         );
-        communication.id = Some(ResponseItemId::with_suffix(
-            "amsg_result",
-            &blake3::hash(key.as_bytes()).to_hex()[..40],
-        ));
+        let result = blake3::hash(key.as_bytes()).to_hex();
+        communication.id = Some(
+            if let AgentStatus::Errored(reason) = &status
+                && crate::goal_supervisor::is_goal_supervisor_helper_source(&outcome.source)
+                && let Ok(state) = self.upgrade()
+                && let Some(db) = state.state_db().await
+                && let Ok(Some(goal)) = db.thread_goals().get_thread_goal(parent_thread_id).await
+            {
+                // Each retry has a different helper and turn. Keep a unique ID
+                // while grouping only identical errors for the same goal and owner.
+                // The rendered notification can truncate different errors to the same text.
+                let mut group = blake3::Hasher::new();
+                group.update(self.session_id().to_string().as_bytes());
+                group.update(goal.goal_id.as_bytes());
+                group.update(blake3::hash(reason.as_bytes()).as_bytes());
+                group.update(communication.content.as_bytes());
+                let digest = group.finalize().to_hex();
+                ResponseItemId::with_suffix(
+                    "amsg_status",
+                    format!("{}_{}", &digest[..24], &result[..24]),
+                )
+            } else {
+                ResponseItemId::with_suffix("amsg_result", &result[..40])
+            },
+        );
         let mut context =
             AgentCommunicationContext::new(AgentCommunicationKind::Result, outcome.thread_id);
         context.predecessor = Some(SamplingPredecessor(completed_response_id));
