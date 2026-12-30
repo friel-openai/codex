@@ -52,6 +52,7 @@ pub(super) async fn run_startup_for_test(
         Vec::new(),
         selection,
         /*initial_permission_config*/ None,
+        /*fork_handoff_socket*/ None,
         codex_feedback::CodexFeedback::new(),
         config.log_dir.clone(),
         /*is_first_run*/ false,

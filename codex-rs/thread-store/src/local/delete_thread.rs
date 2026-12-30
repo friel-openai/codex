@@ -232,7 +232,7 @@ where
     for &thread_id in &lock_thread_ids {
         _live_writer_guards.push(store.live_writer_locks.lock(thread_id).await);
     }
-    let mut writer_guards = store.acquire_writer_locks(&lock_thread_ids).await?;
+    let mut writer_guards = store.acquire_destructive_writer_locks(&lock_thread_ids).await?;
     let mut owned_rollouts_by_thread = checked_owned_rollouts(store, &thread_ids).await?;
     // An existing history database must be accessible before any rollout is removed.
     let _ = super::thread_history::history_db_for_delete(store).await?;
